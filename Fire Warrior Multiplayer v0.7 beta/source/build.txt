@@ -20,7 +20,12 @@ Offline Deathmatch bot prototype
   Odd-numbered bots join the opposing team, and even-numbered bots join
   your team. Seven bots fill a 4v4 match.
   Press F7 during play to finish through the results screen and return to
-  the lobby. The count stays selected until you change it or exit the game.
+  the lobby.
+  Press F8 during play to add a bot, or F9 to remove the highest-numbered
+  bot, including one waiting to respawn. You can add bots to a round that
+  started with zero. A reused slot starts with zero individual points and
+  keeps its usual team assignment. Points already earned by either team stay
+  on the board. The next match starts with the bot count selected in the lobby.
   Bots occupy slots 1 through 7 in order when enabled. Each selects a target
   from the living opponents, favoring closer opponents and clear lines of sight.
   They follow recent target positions around cover, try short detours around

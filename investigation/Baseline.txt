@@ -454,15 +454,20 @@ Bots tend to run straight toward the player once they acquire a target.
 Test occasional lateral movement with enough clearance to keep bots from
 strafing into walls or off ledges.
 
-In-match bot management follow-up
+In-match bot management
 
-Add host controls to add or remove a bot during an offline match. The
-game creates eight actor slots at match start, so an added bot can use
-a spare slot and spawn at a stock marker. Removal needs to clear the
-actor, pending respawn, target references, and roster row. Test adding
-a bot to a match started with zero bots, removing a living or dead bot,
-and reusing its slot. In Team Deathmatch, check team assignment and
-keep points already earned credited to the team.
+F8 joins the next bot slot and F9 removes the highest-numbered bot.
+Removal uses the controller state from the native leave handler at
+0x0046ae40, then refreshes the scoreboard with 0x004207a0. A reused slot
+starts with a fresh individual score.
+
+Isolated game runs on Divided and Prisoners started with zero bots,
+added the first bot, removed a living bot and a bot waiting to respawn,
+reused both slots, and reached the seven-bot limit. Removed slots dropped
+out of the roster, and waiting longer than the respawn delay did not
+reactivate a removed slot. On Prisoners, the two bots joined opposite
+teams and the seeded Red 3, Blue 5 totals survived removal and reuse.
+These runs called the match handlers directly.
 
 Mouse input follow-up
 

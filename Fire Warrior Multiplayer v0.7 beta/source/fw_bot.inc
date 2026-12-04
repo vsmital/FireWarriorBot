@@ -55,6 +55,7 @@ static BotVector bot_host_route[BOT_HOST_ROUTE_LENGTH];
 static unsigned bot_host_route_count, bot_host_route_total;
 static DWORD bot_host_last_moved;
 static BOOL bot_lobby_key_down, bot_difficulty_key_down, bot_end_key_down, bot_match_ending;
+static BOOL bot_add_key_down, bot_remove_key_down;
 static const wchar_t *const bot_names[BOT_COUNT + 1] = {
     L"", L"Bot 1", L"Bot 2", L"Bot 3", L"Bot 4", L"Bot 5", L"Bot 6", L"Bot 7",
 };
@@ -1185,6 +1186,52 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     *(float *)(motion + 0x70c) = *(const float *)(simulation + 0x120) + 0.15f;
 }
 
+static void bot_add_to_match(unsigned char *session, BotMap map, const unsigned char *mission,
+                             const void *world) {
+    if (bot_match_count >= BOT_COUNT) return;
+    unsigned char *statistics = *(unsigned char *const *)0x007be83c;
+    if (!statistics) return;
+    unsigned slot = bot_match_count + 1;
+    unsigned char *record = statistics + 0x50 * slot;
+    /* Reset this slot's individual stats. Team totals are outside the slot records. */
+    memset(record, 0, 0x50);
+    *(DWORD *)(record + 0x44) = (DWORD)-1;
+    if (bot_team_match) {
+        bot_teams[slot] = (slot % 2) ? 1 - bot_teams[0] : bot_teams[0];
+        *(DWORD *)(session + 0x38 + 0x40 * slot) = bot_teams[slot];
+        *(DWORD *)(record + 0x48) = bot_teams[slot];
+    }
+    if (!bot_nav_count && (bot_team_match || map == BOT_MAP_DIVIDED))
+        bot_nav_build(map, mission, world, bot_participants[0] + 4);
+    bot_match_count = slot;
+    logf_("bot: added slot %u (%u bots in match)", slot, bot_match_count);
+}
+
+static void bot_remove_from_match(unsigned char *session, unsigned char *actor, DWORD now) {
+    if (!bot_match_count) return;
+    unsigned slot = bot_match_count;
+    if (actor && bot_word(actor, 0x120) == slot) {
+        unsigned char *controller = bot_pointer(actor, 0x16c);
+        if (controller && bot_word(controller, 0) == 0x0067d174) {
+            /* Match the controller state used by the native player-leave handler. */
+            *(float *)(controller + 0x114) = 0.001f;
+            controller[0x118] = controller[0x128] = 0;
+        }
+    }
+    *(wchar_t *)(session + 0x40 * slot) = L'\0';
+    bot_participants[slot] = NULL;
+    bots[slot] = (Bot){0};
+    --bot_match_count;
+    for (unsigned other = 1; other <= bot_match_count; ++other) {
+        Bot *bot = &bots[other];
+        if (bot->last_enemy == slot) bot->last_enemy_seen = 0;
+        if (bot->target_slot == slot) bot->last_plan = now - 200;
+    }
+    void *statistics = *(void *const *)0x007be83c;
+    if (statistics) ((void (__stdcall *)(void *))0x004207a0)(statistics);
+    logf_("bot: removed slot %u (%u bots in match)", slot, bot_match_count);
+}
+
 static void bot_demo_tick(void *driver) {
     if (*(const DWORD *)0x007be7f8 != 4) {
         bot_mission = NULL;
@@ -1244,6 +1291,8 @@ static void bot_demo_tick(void *driver) {
         else bot_nav_count = 0;
         bot_match_ending = FALSE;
         bot_end_key_down = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+        bot_add_key_down = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+        bot_remove_key_down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
         logf_("bot: starting match with %u on %s (%lu map spawns), difficulty=%s", bot_match_count,
               descriptor + 0x10, bot_word(mission, 0x90), bot_difficulties[bot_match_difficulty].name);
         logf_("bot: reaction %lu ms, aim spread at 30 units %.2f",
@@ -1252,7 +1301,13 @@ static void bot_demo_tick(void *driver) {
     if (driver == host_controller && !bot_match_ending && bot_pressed(VK_F7, &bot_end_key_down)) bot_request_end();
     if (bot_match_ending) return;
     DWORD now = GetTickCount();
-    if (bot_team_match && driver == host_controller) bot_record_host_route(actors[0], now);
+    if (driver == host_controller) {
+        BOOL add = bot_pressed(VK_F8, &bot_add_key_down);
+        BOOL remove = bot_pressed(VK_F9, &bot_remove_key_down);
+        if (add && !remove) bot_add_to_match(session, map, mission, world);
+        if (remove && !add) bot_remove_from_match(session, actors[bot_match_count], now);
+        if (bot_team_match) bot_record_host_route(actors[0], now);
+    }
     for (unsigned slot = 1; slot <= bot_match_count; ++slot) {
         if (bot_participants[slot] && bot_participants[slot] != actors[slot]) {
             bot_participants[slot] = NULL;
