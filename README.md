@@ -1,2 +1,65 @@
 # FireWarriorBot
-MP bot for Warhammer 40000: Fire Warrior game
+
+FireWarriorBot adds offline bots to Deathmatch and Team Deathmatch in the
+Steam version of Warhammer 40,000: Fire Warrior. It builds on the
+[Fire Warrior Multiplayer Restored v0.7 beta patch](https://www.moddb.com/games/warhammer-40000-fire-warrior/downloads/fire-warrior-multiplayer-restored),
+which restored multiplayer after GameSpy shut down. The patch loads through
+dxwrapper by Elisha Riedlinger.
+
+## Start an offline bot match
+
+1. Install the original multiplayer patch in a test copy of the Steam game.
+2. Build the modified `fw_mp.asi` using the [build instructions](Fire%20Warrior%20Multiplayer%20v0.7%20beta/source/build.txt).
+   Copy it into that game folder, replacing the patch's `fw_mp.asi`.
+3. From the game folder, run this command in PowerShell to open the host lobby.
+
+   ```powershell
+   .\FireWarrior.exe -host -room FWBotTest -fwbot-test -mplog
+   ```
+
+Deathmatch supports Divided, Assault, Intervention, and Redemption.
+Team Deathmatch supports Prisoners, Oppression, Deception, and Ballistic.
+
+## Bot controls
+
+| Where | Key | Action |
+| --- | --- | --- |
+| Host lobby | **F5** | Cycle through Easy, Normal, and Hard. The default is Normal. |
+| Host lobby | **F6** | Cycle the starting bot count from 0 to 7, then back to 0. The default is 2. |
+| During a round | **F8** | Add one bot, up to 7. This also works in a round that started with zero bots. |
+| During a round | **F9** | Remove the highest-numbered bot, even if it is waiting to respawn. |
+| During a round | **F7** | End the round and return to the lobby through the results screen. |
+
+The next round uses the bot count selected in the lobby. In Team Deathmatch,
+odd-numbered bots join the opposing team and even-numbered bots join yours.
+Removing a bot preserves points already earned by either team. A bot added
+to a reused slot starts with zero individual points.
+
+## Tune bot difficulty
+
+Copy the supplied [`fw_bots.ini`](Fire%20Warrior%20Multiplayer%20v0.7%20beta/source/fw_bots.ini)
+next to `FireWarrior.exe`. Edit the `[Easy]`, `[Normal]`, or `[Hard]` section
+and select that profile with **F5** in the lobby. The game reads the file at
+the start of each match and uses the built-in default for any missing or
+invalid value.
+
+| Setting | Range | Effect |
+| --- | --- | --- |
+| `ReactionMs` | 0–5000 milliseconds | Delay after spotting an opponent before firing. |
+| `SpreadAt30` | 0–10 map units | Maximum sideways aim offset at 30 map units. Higher values make aim less accurate at range. |
+
+The supplied file starts with these values.
+
+```ini
+[Easy]
+ReactionMs=700
+SpreadAt30=1.85
+
+[Normal]
+ReactionMs=350
+SpreadAt30=0.95
+
+[Hard]
+ReactionMs=0
+SpreadAt30=0
+```
