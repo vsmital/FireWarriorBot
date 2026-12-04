@@ -448,11 +448,17 @@ On Prisoners, the opposing bot respawned at a Blue marker roughly 58
 units from the host and resumed its pickup route. Team respawns favor
 markers that can connect back to the navigation graph.
 
-Combat movement follow-up
+Combat strafing
 
-Bots tend to run straight toward the player once they acquire a target.
-Test occasional lateral movement with enough clearance to keep bots from
-strafing into walls or off ledges.
+Bots occasionally step sideways while facing a visible opponent on the
+same level. Both directions are checked for body clearance and floor
+support. Bots skip the move if both sides are blocked.
+
+The Prisoners 4v4 run recorded firing during strafes, sideways movement
+in both directions, and normal kills and respawns. The Divided run recorded
+a 2.21-unit sideways move with no measurable elevation change. Geometry
+checks on Divided rejected walls and unsupported floor, chose the opposite
+side when it was clear, and declined to strafe when both sides were blocked.
 
 In-match bot management
 
@@ -467,7 +473,10 @@ reused both slots, and reached the seven-bot limit. Removed slots dropped
 out of the roster, and waiting longer than the respawn delay did not
 reactivate a removed slot. On Prisoners, the two bots joined opposite
 teams and the seeded Red 3, Blue 5 totals survived removal and reuse.
-These runs called the match handlers directly.
+These runs called the match handlers directly. A separate keyboard playtest
+on Divided used F8 to add Bot 1 to a round with zero bots, F9 to remove it,
+and F8 to reuse the slot after the host died. The scoreboard showed Bot 1
+with zero frags after reuse. Pressing F9 again removed its scoreboard row.
 
 Mouse input follow-up
 

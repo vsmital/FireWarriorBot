@@ -30,6 +30,9 @@ Offline Deathmatch bot prototype
   from the living opponents, favoring closer opponents and clear lines of sight.
   They follow recent target positions around cover, try short detours around
   obstructions, and reload independently when their magazines run empty.
+  At close to medium range, bots occasionally strafe while facing a visible
+  opponent. They check clearance and floor support along the route before
+  stepping sideways.
   Participants deal damage through the game's local damage handler.
   Each kill awards one Deathmatch point. A killed bot respawns after three
   seconds at a clear stock marker, with full health and a fresh magazine.
