@@ -1,0 +1,19 @@
+# Track only the mod source, default settings, and investigation notes.
+/*
+!/.gitignore
+
+!/Fire Warrior Multiplayer v0.7 beta/
+/Fire Warrior Multiplayer v0.7 beta/*
+!/Fire Warrior Multiplayer v0.7 beta/README.txt
+!/Fire Warrior Multiplayer v0.7 beta/source/
+/Fire Warrior Multiplayer v0.7 beta/source/*
+!/Fire Warrior Multiplayer v0.7 beta/source/*.c
+!/Fire Warrior Multiplayer v0.7 beta/source/*.inc
+!/Fire Warrior Multiplayer v0.7 beta/source/build.txt
+!/Fire Warrior Multiplayer v0.7 beta/source/fw_bots.ini
+
+!/investigation/
+/investigation/*
+!/investigation/Baseline.txt
+!/investigation/Inspect-FireWarrior.ps1
+!/investigation/TraceFireWarrior.py

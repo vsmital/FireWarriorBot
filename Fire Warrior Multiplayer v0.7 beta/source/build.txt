@@ -1,0 +1,43 @@
+Build (any OS, needs Python):
+  pip install ziglang
+  python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp.asi fw_mp.c
+
+Offline Deathmatch bot prototype
+  Build the plugin and copy it into the isolated Steam test installation.
+  Start from that directory with:
+    FireWarrior.exe -host -room FWBotTest -fwbot-test -mplog
+  In the host lobby, press F6 to cycle through 0 to 7 bots. The default is 2.
+  Press F5 in the lobby to cycle Easy, Normal, and Hard. The default is
+  Normal. The selected difficulty applies to the next match. Easy and
+  Normal give bots a reaction delay and spread their aim more at range.
+  Copy the provided fw_bots.ini next to FireWarrior.exe, then edit it
+  to tune the Easy, Normal, and
+  Hard profiles. ReactionMs accepts 0 to 5000. SpreadAt30 accepts 0 to 10
+  map units of sideways aim offset at 30 units. The game reads the selected
+  profile at match start and uses its default for missing or invalid values.
+  Select Divided, Assault, Intervention, or Redemption for Deathmatch.
+  For Team Deathmatch, select Prisoners, Oppression, Deception, or Ballistic.
+  Odd-numbered bots join the opposing team, and even-numbered bots join
+  your team. Seven bots fill a 4v4 match.
+  Press F7 during play to finish through the results screen and return to
+  the lobby. The count stays selected until you change it or exit the game.
+  Bots occupy slots 1 through 7 in order when enabled. Each selects a target
+  from the living opponents, favoring closer opponents and clear lines of sight.
+  They follow recent target positions around cover, try short detours around
+  obstructions, and reload independently when their magazines run empty.
+  Participants deal damage through the game's local damage handler.
+  Each kill awards one Deathmatch point. A killed bot respawns after three
+  seconds at a clear stock marker, with full health and a fresh magazine.
+  Respawn selection favors distance and cover from opponents.
+  All bots have their own scoreboard rows and
+  appear by name in the kill feed. The log records target changes, reloads,
+  health changes, and respawns.
+  In Team Deathmatch, bots respawn only at their team's map markers and kills
+  use the game's team scoring rules. Friendly bots follow you when they have
+  no visible enemy. They can retrace your recent route when they can reach
+  it. When pursuing a player on another floor, bots can follow
+  Prisoners' east and west ramps in either direction. They still use local
+  detours to reach the ramp entrances.
+  When neither a fight nor a moving teammate takes priority, bots roam using
+  the map's sampled navigation routes. They seek health when injured and
+  collect supported weapons or compatible ammo using the game's pickup rules.
