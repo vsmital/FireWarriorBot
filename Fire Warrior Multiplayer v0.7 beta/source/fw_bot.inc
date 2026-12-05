@@ -1033,7 +1033,7 @@ static const BotVector *bot_spawn_marker(const unsigned char *point, DWORD team)
     return (const BotVector *)(record + 0x10);
 }
 
-static const BotVector *bot_choose_respawn(const unsigned char *mission, unsigned slot, DWORD team) {
+static const BotVector *bot_choose_respawn(const unsigned char *mission, BotMap map, unsigned slot, DWORD team) {
     const unsigned char *const *points = (const unsigned char *const *)bot_pointer(mission, 0xc8);
     const void *world = bot_pointer(mission, 0x14);
     DWORD count = bot_word(mission, 0x90);
@@ -1065,7 +1065,8 @@ static const BotVector *bot_choose_respawn(const unsigned char *mission, unsigne
                            fminf(distance, 26.0f) - fmaxf(0.0f, distance - 32.0f) * 0.5f;
         float score = separation - (exposed ? (bot_team_match ? 16.0f : 8.0f) : 0.0f) -
                       (position == bots[slot].last_respawn ? 6.0f : 0.0f);
-        if (bot_team_match && bot_nav_count && !bot_nav_nearest(world, NULL, position, bot_nav_count))
+        if (map != BOT_MAP_DIVIDED && bot_nav_count &&
+            !bot_nav_nearest(world, NULL, position, bot_nav_count))
             score -= 80.0f; /* Prefer a marker from which the bot can rejoin play. */
         if (score <= best_score) continue;
         best_score = score;
@@ -1338,9 +1339,10 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         const BotVector *spawn = NULL;
         DWORD team = bot_team_match ? bot_teams[slot] : (DWORD)-1;
         BOOL nearby = FALSE;
-        if (bot->died) {
-            spawn = bot_choose_respawn(mission, slot, team);
-        } else {
+        if (bot->died || (!bot_team_match && map != BOT_MAP_DIVIDED && bot_nav_count)) {
+            spawn = bot_choose_respawn(mission, map, slot, team);
+        }
+        if (!bot->died && !spawn) {
             if (map != BOT_MAP_DIVIDED) spawn = bot_choose_spawn(mission, position, anchor + 4, slot, team, TRUE);
             nearby = !bot_team_match && !spawn && bot_choose_nearby_floor(world, position, anchor + 4, slot, &spawn_position);
             if (!nearby && !spawn && map == BOT_MAP_DIVIDED)
@@ -1379,7 +1381,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     *target = *position;
     *target_velocity = (BotVector){0};
     if (now - bot->last_plan >= 200) {
-        BOOL tracks_enemy = bot_team_match || map == BOT_MAP_DIVIDED;
+        BOOL tracks_enemy = bot_nav_supported(map);
         BOOL visible;
         unsigned selected = bot_choose_target(bot, slot, position, world, tracks_enemy, &visible);
         BOOL sees_enemy = visible && bot_is_opponent(slot, selected);
@@ -1510,7 +1512,7 @@ static void bot_add_to_match(unsigned char *session, BotMap map, const unsigned 
         *(DWORD *)(session + 0x38 + 0x40 * slot) = bot_teams[slot];
         *(DWORD *)(record + 0x48) = bot_teams[slot];
     }
-    if (!bot_nav_count && (bot_team_match || map == BOT_MAP_DIVIDED))
+    if (!bot_nav_count && bot_nav_supported(map))
         bot_nav_build(map, mission, world, bot_participants[0] + 4);
     bot_match_count = slot;
     bot_show_status(slot, L"added");
@@ -1575,7 +1577,7 @@ static void bot_demo_tick(void *driver) {
         bot_ctf_match = !memcmp(descriptor + 0x10, "M_CTF", 5);
         bot_team_match = map == BOT_MAP_TEAM_PRISONERS || map == BOT_MAP_TEAM_OPPRESSION ||
                          map == BOT_MAP_TEAM_DECEPTION || map == BOT_MAP_TEAM_BALLISTIC || bot_ctf_match;
-        bot_use_detour_history = bot_team_match || map == BOT_MAP_DIVIDED;
+        bot_use_detour_history = bot_nav_supported(map);
         if (bot_team_match) {
             const unsigned char *settings = *(const unsigned char *const *)0x007be838;
             unsigned char *statistics = *(unsigned char *const *)0x007be83c;
@@ -1602,7 +1604,7 @@ static void bot_demo_tick(void *driver) {
         bot_match_count = bot_lobby_count;
         bot_match_difficulty = bot_lobby_difficulty;
         bot_load_difficulty();
-        if (bot_match_count && (bot_team_match || map == BOT_MAP_DIVIDED))
+        if (bot_match_count && bot_nav_supported(map))
             bot_nav_build(map, mission, world, actors[0] + 4);
         else bot_nav_count = 0;
         bot_match_ending = FALSE;

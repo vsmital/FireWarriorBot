@@ -19,11 +19,18 @@ typedef struct {
 
 static const BotNavLayout bot_nav_layouts[] = {
     [BOT_MAP_DIVIDED] = {"Divided", -111, -12, 12, -8, 4.5f, {-16, 3.7f, 76, 1}},
+    [BOT_MAP_ASSAULT] = {"Assault", -88, -37, 22, -7, 2.5f, {-40, 0.6f, -20, 1}},
+    [BOT_MAP_INTERVENTION] = {"Intervention", -75, -65, 12, -14, 2.75f, {-23.67f, -3.96f, -35.31f, 1}},
+    [BOT_MAP_REDEMPTION] = {"Redemption", -100, -45, -67, -84, 2.75f, {-46.78f, -75.86f, 3.6f, 1}},
     [BOT_MAP_TEAM_PRISONERS] = {"Prisoners", -30, -30, 6, -26, 3, {33, -22, 33, 1}},
     [BOT_MAP_TEAM_OPPRESSION] = {"Oppression", -63, -63, 6, -26, 3, {0, -3, 0, 1}},
     [BOT_MAP_TEAM_DECEPTION] = {"Deception", -69, -63, 40, 17, 3, {-7.5f, 30, 0, 1}},
     [BOT_MAP_TEAM_BALLISTIC] = {"Ballistic", -105, -57, -67, -84, 3, {-39, -76, 4, 1}},
 };
+
+static BOOL bot_nav_supported(BotMap map) {
+    return bot_nav_layouts[map].name != NULL;
+}
 
 static BotNavNode bot_nav_nodes[BOT_NAV_CAPACITY];
 static WORD bot_nav_grid[BOT_NAV_SIDE][BOT_NAV_SIDE][BOT_NAV_LAYERS];

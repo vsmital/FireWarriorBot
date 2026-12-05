@@ -19,6 +19,8 @@ dxwrapper by Elisha Riedlinger.
    ```
 
 Deathmatch supports Divided, Assault, Intervention, and Redemption.
+Bots patrol from their first spawn on all four maps when they have no
+visible or recently seen opponent.
 Team Deathmatch and Capture the Flag support Prisoners, Oppression,
 Deception, and Ballistic. In Capture the Flag, bots pursue the enemy flag,
 carry it home, and try to return their own dropped flag. The game applies
