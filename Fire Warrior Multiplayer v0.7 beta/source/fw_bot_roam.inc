@@ -425,11 +425,5 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
             return;
         }
     }
-    if (bot_nav_walkable(world, ignore, position, goal) && !bot_recently_blocked(bot, position, goal, now)) {
-        bot->goal = *goal;
-        bot->has_goal = TRUE;
-        bot->following_trail = FALSE;
-        return;
-    }
     bot_plan_pursuit(bot, slot, world, ignore, position, goal, FALSE, TRUE, now);
 }

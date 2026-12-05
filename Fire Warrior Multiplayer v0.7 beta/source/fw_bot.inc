@@ -49,7 +49,7 @@ static const unsigned char *bot_mission;
 static unsigned bot_lobby_count = 2, bot_match_count;
 static BotDifficulty bot_lobby_difficulty = BOT_DIFFICULTY_NORMAL, bot_match_difficulty;
 static BotDifficultyProfile bot_match_profile;
-static BOOL bot_team_match;
+static BOOL bot_team_match, bot_use_detour_history;
 static DWORD bot_teams[BOT_COUNT + 1];
 static BotVector bot_host_route[BOT_HOST_ROUTE_LENGTH];
 static unsigned bot_host_route_count, bot_host_route_total;
@@ -494,7 +494,7 @@ static float bot_detour_revisit_cost(const Bot *bot, const BotVector *candidate)
 static BOOL bot_recently_blocked(const Bot *bot, const BotVector *position,
                                  const BotVector *goal, DWORD now) {
     float distance = bot_ground_distance(position, goal);
-    if (!bot_team_match || distance < 0.01f) return FALSE;
+    if (!bot_use_detour_history || distance < 0.01f) return FALSE;
     for (unsigned i = 0; i < BOT_BLOCKED_MOVES; ++i) {
         const BotBlockedMove *move = &bot->blocked_moves[i];
         if (!move->time || now - move->time > 8000 ||
@@ -540,12 +540,12 @@ static BOOL bot_find_detour(Bot *bot, const void *world, const void *ignore,
         0.0f, 2.35f, -2.35f, 2.75f, -2.75f, 3.14159265f,
     };
     float heading = atan2f(objective->x - position->x, objective->z - position->z);
-    float best = bot_team_match ? HUGE_VALF : bot_ground_distance(position, objective) + 1.0f;
-    unsigned turn_count = bot_team_match ? sizeof(turns) / sizeof(*turns) : 8;
+    float best = bot_use_detour_history ? HUGE_VALF : bot_ground_distance(position, objective) + 1.0f;
+    unsigned turn_count = bot_use_detour_history ? sizeof(turns) / sizeof(*turns) : 8;
     BOOL found = FALSE;
     const BotVector down = {0.0f, -1.0f, 0.0f, 0.0f};
     const float strides[] = {1.8f, 1.0f};
-    for (unsigned stride = 0; stride < (bot_team_match ? 2u : 1u) && !found; ++stride) {
+    for (unsigned stride = 0; stride < (bot_use_detour_history ? 2u : 1u) && !found; ++stride) {
         float length = strides[stride];
         for (unsigned i = 0; i < turn_count; ++i) {
             float angle = heading + turns[i];
@@ -560,7 +560,7 @@ static BOOL bot_find_detour(Bot *bot, const void *world, const void *ignore,
             float cost = bot_ground_distance(&candidate, objective);
             if (bot_walkable(world, ignore, &candidate, objective)) {
                 cost -= 1.8f;
-            } else if (bot_team_match) {
+            } else if (bot_use_detour_history) {
                 /* A corridor may run away from the target before turning toward it. */
                 cost = hypotf(cost, (candidate.y - objective->y) * 2.0f);
                 cost += bot_detour_revisit_cost(bot, &candidate);
@@ -571,7 +571,7 @@ static BOOL bot_find_detour(Bot *bot, const void *world, const void *ignore,
             found = TRUE;
         }
     }
-    if (found && bot_team_match) {
+    if (found && bot_use_detour_history) {
         unsigned last = (bot->detour_next + BOT_DETOUR_HISTORY - 1) % BOT_DETOUR_HISTORY;
         const BotVector *previous = &bot->detour_history[last];
         if (!bot->detour_count || bot_ground_distance(position, previous) >= 0.9f ||
@@ -709,7 +709,7 @@ static void bot_plan_pursuit(Bot *bot, unsigned slot, const void *world, const v
         if (followed_trail) logf_("bot %u: reached firing range after following trail", slot);
         return;
     }
-    if (stalled && bot_team_match) {
+    if (stalled && bot_use_detour_history) {
         float length = bot_ground_distance(position, &previous_goal);
         bot->blocked_moves[bot->blocked_next] = (BotBlockedMove){
             *position, (previous_goal.x - position->x) / length, (previous_goal.z - position->z) / length, now,
@@ -723,7 +723,7 @@ static void bot_plan_pursuit(Bot *bot, unsigned slot, const void *world, const v
         bot->has_goal = TRUE;
         return;
     }
-    if (stalled && bot_find_detour(bot, world, ignore, position, bot_team_match ? player : &previous_goal, now)) {
+    if (stalled && bot_find_detour(bot, world, ignore, position, bot_use_detour_history ? player : &previous_goal, now)) {
         bot->has_goal = bot->following_trail = TRUE;
         bot->detour_started = now;
         logf_("bot %u: steering around obstruction toward %.2f %.2f %.2f", slot, bot->goal.x, bot->goal.y, bot->goal.z);
@@ -734,7 +734,8 @@ static void bot_plan_pursuit(Bot *bot, unsigned slot, const void *world, const v
         BotVector direct = {position->x + (player->x - position->x) * extent,
                             position->y + (player->y - position->y) * extent,
                             position->z + (player->z - position->z) * extent, 1.0f};
-        if (!bot_recently_blocked(bot, position, &direct, now) && bot_walkable(world, ignore, position, &direct)) {
+        if (!bot_recently_blocked(bot, position, &direct, now) &&
+            bot_walkable_segment(world, ignore, position, &direct, waypoint && bot->roaming)) {
             bot->goal = direct;
             bot->has_goal = TRUE;
             if (followed_trail) logf_("bot %u: resumed direct pursuit", slot);
@@ -750,7 +751,7 @@ static void bot_plan_pursuit(Bot *bot, unsigned slot, const void *world, const v
         return;
     }
     float detour_range = bot_team_match ? 55.0f : 14.0f;
-    if ((waypoint || distance <= detour_range) && (bot_team_match || fabsf(player->y - position->y) < 1.5f) &&
+    if ((waypoint || distance <= detour_range) && (bot_use_detour_history || fabsf(player->y - position->y) < 1.5f) &&
         bot_find_detour(bot, world, ignore, position, player, now)) {
         bot->has_goal = bot->following_trail = TRUE;
         bot->detour_started = now;
@@ -1373,6 +1374,7 @@ static void bot_demo_tick(void *driver) {
         if (!host_controller[0x118]) return;
         bot_team_match = map == BOT_MAP_TEAM_PRISONERS || map == BOT_MAP_TEAM_OPPRESSION ||
                          map == BOT_MAP_TEAM_DECEPTION || map == BOT_MAP_TEAM_BALLISTIC;
+        bot_use_detour_history = bot_team_match || map == BOT_MAP_DIVIDED;
         if (bot_team_match) {
             const unsigned char *settings = *(const unsigned char *const *)0x007be838;
             unsigned char *statistics = *(unsigned char *const *)0x007be83c;
