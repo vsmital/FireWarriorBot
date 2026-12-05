@@ -52,6 +52,7 @@ static BotDifficultyProfile bot_match_profile;
 static BOOL bot_team_match, bot_ctf_match, bot_use_detour_history;
 static BOOL bot_oppression_match;
 static DWORD bot_teams[BOT_COUNT + 1];
+static unsigned bot_ctf_escorts[2];
 static BotVector bot_host_route[BOT_HOST_ROUTE_LENGTH];
 static unsigned bot_host_route_count, bot_host_route_total;
 static DWORD bot_host_last_moved;
@@ -992,13 +993,59 @@ static void bot_ctf_drop(unsigned slot, unsigned char *actor) {
     }
 }
 
+static unsigned bot_ctf_choose_escort(unsigned team, const unsigned char *carrier) {
+    const BotVector *point = bot_alive(carrier) ? (const BotVector *)bot_pointer(carrier, 0x44) : NULL;
+    if (!point) return 0;
+    unsigned available = 0, nearest = 0;
+    float best = HUGE_VALF;
+    for (unsigned slot = 1; slot <= bot_match_count; ++slot) {
+        const unsigned char *actor = bot_participants[slot];
+        if (bot_teams[slot] != team || actor == carrier || !bot_alive(actor)) continue;
+        const BotVector *position = (const BotVector *)bot_pointer(actor, 0x44);
+        if (!position) continue;
+        ++available;
+        float cost = bot_ground_distance(position, point) + 2.0f * fabsf(position->y - point->y);
+        /* Keep the same escort unless another bot is substantially closer. */
+        if (slot == bot_ctf_escorts[team]) cost -= 8.0f;
+        if (cost >= best) continue;
+        nearest = slot;
+        best = cost;
+    }
+    return available >= 2 ? nearest : 0;
+}
+
+static void bot_ctf_update_escorts(void) {
+    const unsigned char *flags[2] = {bot_ctf_flag(0), bot_ctf_flag(1)};
+    BOOL both_carried = flags[0] && flags[1] &&
+                        bot_word(flags[0], 0x124) == BOT_FLAG_CARRIED && bot_word(flags[1], 0x124) == BOT_FLAG_CARRIED;
+    for (unsigned team = 0; team < 2; ++team) {
+        const unsigned char *carrier = both_carried ? bot_pointer(flags[1 - team], 0x15c) : NULL;
+        unsigned escort = bot_ctf_choose_escort(team, carrier);
+        if (escort && escort != bot_ctf_escorts[team])
+            logf_("bot %u: escorting flag carrier in slot %lu", escort, bot_word(carrier, 0x120));
+        bot_ctf_escorts[team] = escort;
+    }
+}
+
 static BOOL bot_ctf_objective(unsigned slot, unsigned char *actor, const BotVector *position,
                               const void *world, BotVector *goal) {
     unsigned team = bot_teams[slot];
     unsigned char *home = bot_ctf_flag(team), *enemy = bot_ctf_flag(1 - team);
     if (!home || !enemy) return FALSE;
     DWORD home_state = bot_word(home, 0x124), enemy_state = bot_word(enemy, 0x124);
-    BOOL carrying = enemy_state == BOT_FLAG_CARRIED && bot_pointer(enemy, 0x15c) == actor;
+    const unsigned char *friendly_carrier = enemy_state == BOT_FLAG_CARRIED ? bot_pointer(enemy, 0x15c) : NULL;
+    BOOL carrying = friendly_carrier == actor;
+    if (!carrying && home_state == BOT_FLAG_CARRIED && slot == bot_ctf_escorts[team] && bot_alive(friendly_carrier)) {
+        const BotVector *point = (const BotVector *)bot_pointer(friendly_carrier, 0x44);
+        if (point) {
+            BotVector eyes = {position->x, position->y + 0.8f, position->z, 1};
+            BotVector carrier_eyes = {point->x, point->y + 0.8f, point->z, 1};
+            BOOL nearby = bot_ground_distance(position, point) < 4.5f && fabsf(position->y - point->y) < 1.0f &&
+                          bot_visible(world, &eyes, &carrier_eyes, actor + 4, friendly_carrier + 4);
+            *goal = nearby ? *position : *point;
+            return TRUE;
+        }
+    }
     unsigned char *target = carrying || home_state == BOT_FLAG_DROPPED || enemy_state == BOT_FLAG_CARRIED ? home : enemy;
     DWORD state = bot_word(target, 0x124);
     if (target == home && state == BOT_FLAG_CARRIED && !carrying) {
@@ -1593,6 +1640,7 @@ static void bot_demo_tick(void *driver) {
     if (bot_mission != mission || bot_participants[0] != actors[0]) {
         if (!host_controller[0x118]) return;
         bot_ctf_match = !memcmp(descriptor + 0x10, "M_CTF", 5);
+        memset(bot_ctf_escorts, 0, sizeof(bot_ctf_escorts));
         bot_oppression_match = map == BOT_MAP_TEAM_OPPRESSION;
         bot_team_match = map == BOT_MAP_TEAM_PRISONERS || map == BOT_MAP_TEAM_OPPRESSION ||
                          map == BOT_MAP_TEAM_DECEPTION || map == BOT_MAP_TEAM_BALLISTIC || bot_ctf_match;
@@ -1645,6 +1693,7 @@ static void bot_demo_tick(void *driver) {
         if (remove && !add) bot_remove_from_match(session, actors[bot_match_count], now);
         if (bot_team_match) bot_record_host_route(actors[0], now);
     }
+    if (bot_ctf_match) bot_ctf_update_escorts();
     for (unsigned slot = 1; slot <= bot_match_count; ++slot) {
         if (bot_participants[slot] && bot_participants[slot] != actors[slot]) {
             bot_participants[slot] = NULL;

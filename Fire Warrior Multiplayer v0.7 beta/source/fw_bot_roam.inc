@@ -472,6 +472,7 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
     }
     if (objective && bot_ground_distance(position, objective) < 0.65f &&
         fabsf(position->y - objective->y) < 0.75f) {
+        roam->objective = *objective;
         bot->has_goal = FALSE;
         return;
     }

@@ -26,6 +26,9 @@ Deception, and Ballistic. In Capture the Flag, bots pursue the enemy flag,
 carry it home, and try to return their own dropped flag. The game applies
 its usual flag and team scoring rules.
 
+When both flags are carried, a team with at least two available non-carrier
+bots sends one to escort its carrier. The others chase the opposing carrier.
+
 ## Bot controls
 
 | Where | Key | Action |
