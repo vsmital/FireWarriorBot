@@ -148,15 +148,15 @@ static BOOL bot_nav_step_down(const void *world, const void *ignore, const BotVe
 
 static const BotVector *bot_nav_lower_landing(const void *world, const void *ignore, const BotVector *position) {
     const BotVector *landing = NULL;
-    float best = 4.0f;
+    float best = 6.0f;
     for (unsigned i = 1; i <= bot_nav_count; ++i) {
         const BotNavNode *node = &bot_nav_nodes[i];
         if (!node->link_count) continue;
         float drop = position->y - node->point.y;
-        if (drop < 0.25f || drop > 1.25f) continue;
+        if (drop < 0.25f || drop > 2.25f) continue;
         float distance = bot_ground_distance(position, &node->point);
         float cost = distance + drop * 0.5f;
-        if (distance < 0.65f || distance > 2.8f || cost >= best) continue;
+        if (distance < 0.65f || distance > 4.5f || cost >= best) continue;
         if (!bot_nav_step_down(world, ignore, position, &node->point, distance, drop)) continue;
         best = cost;
         landing = &node->point;
@@ -429,6 +429,18 @@ static void bot_nav_collect(const BotNavPickup *item, unsigned slot, unsigned ch
               item->weapon ? "weapon" : "health", item->weapon, before, after);
 }
 
+static BOOL bot_nav_rejoin(Bot *bot, unsigned slot, const void *world, const void *ignore,
+                          const BotVector *position, DWORD now) {
+    const BotVector *landing = bot_nav_lower_landing(world, ignore, position);
+    if (!landing) return FALSE;
+    bot->goal = *landing;
+    bot->has_goal = TRUE;
+    bot->roam.retry_at = now + 800;
+    logf_("bot %u: stepping down to rejoin navigation at %.2f %.2f %.2f",
+          slot, landing->x, landing->y, landing->z);
+    return TRUE;
+}
+
 static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned char *actor,
                           const BotVector *position, const BotVector *objective, DWORD now) {
     BotRoam *roam = &bot->roam;
@@ -449,7 +461,8 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         return;
     }
     const BotNavPickup *item = roam->pickup ? &bot_nav_pickups[roam->pickup - 1] : NULL;
-    if (roam->count && ((item && !bot_nav_pickup_need(item, actor)) || now - roam->step_started >= 5000)) {
+    BOOL stalled_step = roam->count && now - roam->step_started >= 5000;
+    if (stalled_step || (roam->count && item && !bot_nav_pickup_need(item, actor))) {
         roam->passed_pickup = roam->pickup;
         roam->pickup = 0;
         item = NULL;
@@ -457,19 +470,16 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         roam->next = 0;
         bot->detour_started = bot->progress_checked = 0;
         bot->has_goal = bot->following_trail = FALSE;
+        if (stalled_step && bot_nav_rejoin(bot, slot, world, ignore, position, now)) return;
     }
     if (roam->next >= roam->count && !item &&
         !(objective && bot_nav_walkable(world, ignore, position, objective))) {
         if (roam->retry_at && (LONG)(now - roam->retry_at) < 0) return;
         if (!bot_nav_route(bot, slot, world, actor, position, objective, now) &&
             !(objective && bot_nav_route(bot, slot, world, actor, position, NULL, now))) {
-            const BotVector *landing = bot_nav_lower_landing(world, ignore, position);
-            bot->has_goal = landing != NULL;
-            roam->retry_at = now + (landing ? 800 : 1400);
-            if (landing) {
-                bot->goal = *landing;
-                logf_("bot %u: stepping down to rejoin navigation at %.2f %.2f %.2f",
-                      slot, landing->x, landing->y, landing->z);
+            if (!bot_nav_rejoin(bot, slot, world, ignore, position, now)) {
+                bot->has_goal = FALSE;
+                roam->retry_at = now + 1400;
             }
             return;
         }

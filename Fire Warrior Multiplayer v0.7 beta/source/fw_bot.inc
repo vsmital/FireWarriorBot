@@ -135,9 +135,12 @@ static BotMap bot_map(const unsigned char *descriptor) {
     if (!memcmp(id, "M_DM4", sizeof("M_DM4"))) return BOT_MAP_REDEMPTION;
     if (!memcmp(id, "M_TDM1", sizeof("M_TDM1")) || !memcmp(id, "M_CTF1", sizeof("M_CTF1")))
         return BOT_MAP_TEAM_PRISONERS;
-    if (!memcmp(id, "M_TDM2", sizeof("M_TDM2"))) return BOT_MAP_TEAM_OPPRESSION;
-    if (!memcmp(id, "M_TDM3", sizeof("M_TDM3"))) return BOT_MAP_TEAM_DECEPTION;
-    if (!memcmp(id, "M_TDM4", sizeof("M_TDM4"))) return BOT_MAP_TEAM_BALLISTIC;
+    if (!memcmp(id, "M_TDM2", sizeof("M_TDM2")) || !memcmp(id, "M_CTF2", sizeof("M_CTF2")))
+        return BOT_MAP_TEAM_OPPRESSION;
+    if (!memcmp(id, "M_TDM3", sizeof("M_TDM3")) || !memcmp(id, "M_CTF3", sizeof("M_CTF3")))
+        return BOT_MAP_TEAM_DECEPTION;
+    if (!memcmp(id, "M_TDM4", sizeof("M_TDM4")) || !memcmp(id, "M_CTF4", sizeof("M_CTF4")))
+        return BOT_MAP_TEAM_BALLISTIC;
     return BOT_MAP_UNSUPPORTED;
 }
 
@@ -1693,6 +1696,6 @@ static BOOL bot_install(void) {
     *lobby_draw_entry = bot_draw_lobby;
     VirtualProtect(lobby_draw_entry, sizeof(*lobby_draw_entry), lobby_protection, &lobby_protection);
     if (!bot_game_file_path(bot_stall_log_path, "fw_bot_stalls.log")) bot_stall_log_path[0] = '\0';
-    logf_("bot: prototype installed for Deathmatch and supported Team Deathmatch maps");
+    logf_("bot: prototype installed for supported offline multiplayer maps");
     return TRUE;
 }

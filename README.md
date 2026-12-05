@@ -19,11 +19,10 @@ dxwrapper by Elisha Riedlinger.
    ```
 
 Deathmatch supports Divided, Assault, Intervention, and Redemption.
-Team Deathmatch supports Prisoners, Oppression, Deception, and Ballistic.
-Capture the Flag currently supports Prisoners. Select **Capture the Flag**
-in the host lobby to play it. Bots pursue the enemy flag, carry it home,
-and try to return their own dropped flag. The game applies its usual
-flag and team scoring rules.
+Team Deathmatch and Capture the Flag support Prisoners, Oppression,
+Deception, and Ballistic. In Capture the Flag, bots pursue the enemy flag,
+carry it home, and try to return their own dropped flag. The game applies
+its usual flag and team scoring rules.
 
 ## Bot controls
 

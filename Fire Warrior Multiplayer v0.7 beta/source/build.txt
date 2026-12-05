@@ -16,9 +16,9 @@ Offline bots
   map units of sideways aim offset at 30 units. The game reads the selected
   profile at match start and uses its default for missing or invalid values.
   Select Divided, Assault, Intervention, or Redemption for Deathmatch.
-  For Team Deathmatch, select Prisoners, Oppression, Deception, or Ballistic.
-  For Capture the Flag, select Prisoners. Bots can take and capture flags
-  and return their team's dropped flag. The game handles flag scoring.
+  For Team Deathmatch or Capture the Flag, select Prisoners, Oppression,
+  Deception, or Ballistic. In Capture the Flag, bots can take and capture
+  flags and return their team's dropped flag. The game handles flag scoring.
   Odd-numbered bots join the opposing team, and even-numbered bots join
   your team. Seven bots fill a 4v4 match.
   Press F7 during play to finish through the results screen and return to
