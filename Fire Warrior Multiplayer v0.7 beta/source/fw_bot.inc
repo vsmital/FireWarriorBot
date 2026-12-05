@@ -56,6 +56,8 @@ static unsigned bot_host_route_count, bot_host_route_total;
 static DWORD bot_host_last_moved;
 static BOOL bot_lobby_key_down, bot_difficulty_key_down, bot_end_key_down, bot_match_ending;
 static BOOL bot_add_key_down, bot_remove_key_down;
+static char bot_stall_log_path[MAX_PATH];
+static char bot_match_map[8];
 static const wchar_t *const bot_names[BOT_COUNT + 1] = {
     L"", L"Bot 1", L"Bot 2", L"Bot 3", L"Bot 4", L"Bot 5", L"Bot 6", L"Bot 7",
 };
@@ -72,6 +74,12 @@ typedef struct {
 } BotBlockedMove;
 
 typedef struct {
+    BotVector origin;
+    DWORD started, last_intent;
+    BOOL reported;
+} BotStall;
+
+typedef struct {
     WORD nodes[BOT_NAV_ROUTE_LENGTH];
     WORD last_goal;
     unsigned next, count, pickup, passed_pickup;
@@ -82,6 +90,7 @@ typedef struct {
     BotVector trail[BOT_TRAIL_LENGTH], goal, progress_position;
     BotVector detour_history[BOT_DETOUR_HISTORY];
     BotBlockedMove blocked_moves[BOT_BLOCKED_MOVES];
+    BotStall stall;
     BotRoam roam;
     unsigned trail_next, trail_count, target_slot, last_enemy;
     unsigned detour_next, detour_count;
@@ -191,15 +200,20 @@ static float bot_ini_number(const char *path, const char *section, const char *k
     return !*end && number >= 0.0f && number <= maximum ? number : fallback;
 }
 
+static BOOL bot_game_file_path(char path[MAX_PATH], const char *filename) {
+    DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return FALSE;
+    char *separator = strrchr(path, '\\');
+    size_t filename_length = strlen(filename) + 1;
+    if (!separator || (size_t)(separator + 1 - path) + filename_length > MAX_PATH) return FALSE;
+    memcpy(separator + 1, filename, filename_length);
+    return TRUE;
+}
+
 static void bot_load_difficulty(void) {
     bot_match_profile = bot_difficulties[bot_match_difficulty];
     char path[MAX_PATH];
-    DWORD length = GetModuleFileNameA(NULL, path, sizeof(path));
-    if (!length || length >= sizeof(path)) return;
-    char *separator = strrchr(path, '\\');
-    static const char filename[] = "fw_bots.ini";
-    if (!separator || (size_t)(separator + 1 - path) + sizeof(filename) > sizeof(path)) return;
-    memcpy(separator + 1, filename, sizeof(filename));
+    if (!bot_game_file_path(path, "fw_bots.ini")) return;
     const char *section = bot_match_profile.name;
     bot_match_profile.reaction_ms = (DWORD)bot_ini_number(path, section, "ReactionMs",
                                                           (float)bot_match_profile.reaction_ms, 5000.0f);
@@ -420,6 +434,52 @@ static BOOL bot_visible(const void *world, const BotVector *from, const BotVecto
 
 static float bot_ground_distance(const BotVector *a, const BotVector *b) {
     return hypotf(a->x - b->x, a->z - b->z);
+}
+
+static void bot_log_stall(const Bot *bot, unsigned slot, const BotVector *position,
+                          DWORD now, const char *event) {
+    FILE *log = fopen(bot_stall_log_path, "a");
+    if (!log) {
+        logf_("bot %u: could not append to fw_bot_stalls.log", slot);
+        return;
+    }
+    SYSTEMTIME time;
+    GetLocalTime(&time);
+    const BotVector *origin = &bot->stall.origin;
+    const char *mode = bot->roaming ? "roam" : bot->strafe_started ? "strafe" :
+                       bot->following_host_route ? "follow" : "pursuit";
+    char goal[96] = "";
+    if (bot->has_goal)
+        snprintf(goal, sizeof(goal), " goal=(%.2f,%.2f,%.2f)", bot->goal.x, bot->goal.y, bot->goal.z);
+    fprintf(log, "%04d-%02d-%02d %02d:%02d:%02d map=%s bot=%u %s duration_ms=%lu mode=%s"
+                 " origin=(%.2f,%.2f,%.2f) position=(%.2f,%.2f,%.2f)%s waypoint=%u/%u target_slot=%u\n",
+            time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond,
+            bot_match_map, slot, event, now - bot->stall.started, mode,
+            origin->x, origin->y, origin->z, position->x, position->y, position->z, goal,
+            bot->roam.next, bot->roam.count, bot->target_slot);
+    fclose(log);
+}
+
+static void bot_check_stall(Bot *bot, unsigned slot, const BotVector *position, DWORD now, BOOL wants_move) {
+    if (!bot_stall_log_path[0]) return;
+    BotStall *stall = &bot->stall;
+    /* A brief pause to choose a new route still belongs to the same attempt. */
+    if (stall->started && now - stall->last_intent > 750) *stall = (BotStall){0};
+    if (stall->started && (bot_ground_distance(position, &stall->origin) > 1.25f ||
+                           fabsf(position->y - stall->origin.y) > 0.85f)) {
+        if (stall->reported) bot_log_stall(bot, slot, position, now, "recovered");
+        *stall = (BotStall){0};
+    }
+    if (!wants_move) return;
+    if (!stall->started) {
+        stall->origin = *position;
+        stall->started = now;
+    }
+    stall->last_intent = now;
+    if (!stall->reported && now - stall->started >= 3000) {
+        bot_log_stall(bot, slot, position, now, "stalled");
+        stall->reported = TRUE;
+    }
 }
 
 static void bot_record_trail(Bot *bot, const BotVector *player) {
@@ -1266,6 +1326,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     if (enemy_position) bot_record_trail(bot, enemy_position);
     float distance = bot_ground_distance(position, &bot->goal);
     BOOL moving = (alive || bot->roaming) && bot->has_goal && distance > 0.28f;
+    bot_check_stall(bot, slot, position, now, moving || (bot->roaming && !bot->has_goal));
     float forward = 0.0f, sideways = 0.0f;
     if (moving) {
         float dx = (bot->goal.x - position->x) / distance;
@@ -1396,6 +1457,7 @@ static void bot_demo_tick(void *driver) {
         bot_host_last_moved = 0;
         bot_participants[0] = actors[0];
         bot_mission = mission;
+        snprintf(bot_match_map, sizeof(bot_match_map), "%.7s", descriptor + 0x10);
         bot_match_count = bot_lobby_count;
         bot_match_difficulty = bot_lobby_difficulty;
         bot_load_difficulty();
@@ -1534,6 +1596,7 @@ static BOOL bot_install(void) {
     VirtualProtect(tick_entry, vtable_range, protection, &protection);
     *lobby_draw_entry = bot_draw_lobby;
     VirtualProtect(lobby_draw_entry, sizeof(*lobby_draw_entry), lobby_protection, &lobby_protection);
+    if (!bot_game_file_path(bot_stall_log_path, "fw_bot_stalls.log")) bot_stall_log_path[0] = '\0';
     logf_("bot: prototype installed for Deathmatch and supported Team Deathmatch maps");
     return TRUE;
 }
