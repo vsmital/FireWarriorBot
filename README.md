@@ -67,3 +67,11 @@ SpreadAt30=0.95
 ReactionMs=0
 SpreadAt30=0
 ```
+
+## Try linear mouse look
+
+In `Engine.INI` next to `FireWarrior.exe`, set `UseRawInputMouse=1` and
+`LinearMouseLook=1` under `[Settings]`, then restart the game. In offline
+bot matches, the same mouse movement produces the same turn angle across
+normal swipe speeds. The in-game mouse sensitivity still controls how far
+you turn. Set `LinearMouseLook=0` to restore the stock response.

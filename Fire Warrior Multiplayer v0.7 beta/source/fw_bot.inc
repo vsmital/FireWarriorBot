@@ -216,6 +216,48 @@ static BOOL bot_game_file_path(char path[MAX_PATH], const char *filename) {
     return TRUE;
 }
 
+static void __attribute__((thiscall)) bot_linear_mouse_update(void *input) {
+    ((ControllerTick)0x0048d670)(input);
+    if (!bot_match_active()) return;
+
+    const unsigned char *bindings = bot_pointer(input, 0x84);
+    const unsigned char *motion = bot_pointer(bot_participants[0], 0x170);
+    const LONG *counts = *(const LONG *const *)0x007bed9c;
+    float *axes = (float *)bot_pointer(input, 0x54);
+    /* Only the mouse look binding and the verified squared local motion path. */
+    if (!bindings || bot_word(bindings, 0x3c) != 1 || !motion || bot_word(motion, 0) != 0x0067e7e4 ||
+        bot_word(motion, 0x7c) != 1 || !counts || !axes) return;
+
+    float dt = *(const float *)0x0069d644;
+    float gain = 0.033f * *(const float *)0x0069fc60;
+    if (!(dt > 0.0f && dt <= 1.0f && gain > 0.0f && gain <= 0.1f)) return;
+    /* Match the stock turn at 10 counts per frame at 60 FPS. The signed
+     * square root cancels the later curve and retains stock axis inversion.
+     * Bound extreme input by angle per frame instead of by input speed. */
+    float scale = 600.0f * gain * gain / dt;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        if (counts[axis] && axes[axis + 2] != 0.0f) {
+            float magnitude = fminf(fabsf((float)counts[axis]) * scale, 1.0f / dt);
+            axes[axis + 2] = copysignf(sqrtf(magnitude), axes[axis + 2]);
+        }
+    }
+}
+
+static void bot_install_linear_mouse(void) {
+    char path[MAX_PATH];
+    if (!bot_game_file_path(path, "Engine.INI") ||
+        GetPrivateProfileIntA("Settings", "LinearMouseLook", 0, path) != 1) return;
+    ControllerTick *entry = (ControllerTick *)0x0067e580;
+    DWORD protection;
+    if (*entry != (ControllerTick)0x0048d670 || !VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &protection)) {
+        logf_("bot: linear mouse look unavailable for this input build");
+        return;
+    }
+    *entry = bot_linear_mouse_update;
+    VirtualProtect(entry, sizeof(*entry), protection, &protection);
+    logf_("bot: linear mouse look enabled");
+}
+
 static void bot_load_difficulty(void) {
     bot_match_profile = bot_difficulties[bot_match_difficulty];
     char path[MAX_PATH];
@@ -1696,6 +1738,7 @@ static BOOL bot_install(void) {
     *lobby_draw_entry = bot_draw_lobby;
     VirtualProtect(lobby_draw_entry, sizeof(*lobby_draw_entry), lobby_protection, &lobby_protection);
     if (!bot_game_file_path(bot_stall_log_path, "fw_bot_stalls.log")) bot_stall_log_path[0] = '\0';
+    bot_install_linear_mouse();
     logf_("bot: prototype installed for supported offline multiplayer maps");
     return TRUE;
 }
