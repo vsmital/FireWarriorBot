@@ -134,6 +134,40 @@ static BOOL bot_match_active(void) {
            *(const unsigned char *const *)0x007be7e0 == bot_mission;
 }
 
+static void __stdcall bot_dispatch_taunt(void *taunt, unsigned key_index) {
+    /* The native table starts at F1. Reserve F8 and F9 in offline bot matches. */
+    if (bot_match_active() && (key_index == 7 || key_index == 8)) return;
+    ((void (__stdcall *)(void *, unsigned))0x004c1c10)(taunt, key_index);
+}
+
+/* The game's HUD message queue takes its context in ESI and pops six arguments. */
+__attribute__((naked, noinline)) static void bot_queue_status(void *queue, const wchar_t *message) {
+    __asm__(".intel_syntax noprefix\n"
+            "push esi\n"
+            "mov esi, dword ptr [esp+8]\n"
+            "mov eax, dword ptr [esp+12]\n"
+            "push 0\n"
+            "push 0x3f800000\n"
+            "push dword ptr [0x00675d30]\n"
+            "push dword ptr [0x00675d2c]\n"
+            "push dword ptr [0x00675d28]\n"
+            "push eax\n"
+            "mov eax, 0x00419ce0\n"
+            "call eax\n"
+            "pop esi\n"
+            "ret\n"
+            ".att_syntax prefix\n");
+}
+
+static void bot_show_status(unsigned slot, const wchar_t *action) {
+    const unsigned char *controller = bot_pointer(bot_participants[0], 0x16c);
+    unsigned char *hud = controller ? bot_pointer(controller, 0x94) : NULL;
+    if (!hud) return;
+    wchar_t message[32];
+    if (swprintf(message, sizeof(message) / sizeof(*message), L"%ls %ls", bot_names[slot], action) >= 0)
+        bot_queue_status(hud + 0x104, message);
+}
+
 static BOOL bot_pressed(int key, BOOL *was_down) {
     SHORT state = GetAsyncKeyState(key);
     BOOL held = (state & 0x8000) != 0;
@@ -1279,6 +1313,7 @@ static void bot_add_to_match(unsigned char *session, BotMap map, const unsigned 
     if (!bot_nav_count && (bot_team_match || map == BOT_MAP_DIVIDED))
         bot_nav_build(map, mission, world, bot_participants[0] + 4);
     bot_match_count = slot;
+    bot_show_status(slot, L"added");
     logf_("bot: added slot %u (%u bots in match)", slot, bot_match_count);
 }
 
@@ -1304,6 +1339,7 @@ static void bot_remove_from_match(unsigned char *session, unsigned char *actor, 
     }
     void *statistics = *(void *const *)0x007be83c;
     if (statistics) ((void (__stdcall *)(void *))0x004207a0)(statistics);
+    bot_show_status(slot, L"removed");
     logf_("bot: removed slot %u (%u bots in match)", slot, bot_match_count);
 }
 
@@ -1414,6 +1450,7 @@ static BOOL bot_install(void) {
     unsigned char *death_branch = (unsigned char *)0x0045d9fb;
     unsigned char *roster_slots_call = (unsigned char *)0x004207cc;
     unsigned char *roster_eligible_call = (unsigned char *)0x00420871;
+    unsigned char *taunt_call = (unsigned char *)0x004c1e76;
     const unsigned char spawn_prefix[] = {0x83, 0xec, 0x40, 0x53, 0x55, 0x8b, 0x6c, 0x24, 0x4c};
     const unsigned char motion_prefix[] = {0x83, 0xec, 0x18, 0x56, 0x8b, 0xf1};
     const unsigned char ray_prefix[] = {0x81, 0xec, 0xd0, 0x00, 0x00, 0x00, 0x8b, 0x10};
@@ -1423,6 +1460,8 @@ static BOOL bot_install(void) {
     const unsigned char death_original[] = {0x84, 0xc0, 0x74, 0x73, 0x8b, 0x4c, 0x24, 0x48};
     const unsigned char roster_slots_original[] = {0xe8, 0xaf, 0xaf, 0x0d, 0x00};
     const unsigned char roster_eligible_original[] = {0xff, 0x92, 0xe0, 0x00, 0x00, 0x00};
+    const unsigned char taunt_original[] = {0xe8, 0x95, 0xfd, 0xff, 0xff};
+    const unsigned char hud_queue_prefix[] = {0x8b, 0x86, 0xd8, 0x0d, 0x00, 0x00};
     if (*tick_entry != bot_original_tick || *kill_feed_entry != bot_original_kill_feed ||
         *lobby_draw_entry != bot_original_lobby_draw ||
         memcmp((const void *)0x0045e7c0, spawn_prefix, sizeof(spawn_prefix)) ||
@@ -1433,7 +1472,9 @@ static BOOL bot_install(void) {
         memcmp(receive_branch, receive_original, sizeof(receive_original)) ||
         memcmp(death_branch, death_original, sizeof(death_original)) ||
         memcmp(roster_slots_call, roster_slots_original, sizeof(roster_slots_original)) ||
-        memcmp(roster_eligible_call, roster_eligible_original, sizeof(roster_eligible_original))) {
+        memcmp(roster_eligible_call, roster_eligible_original, sizeof(roster_eligible_original)) ||
+        memcmp(taunt_call, taunt_original, sizeof(taunt_original)) ||
+        memcmp((const void *)0x00419ce0, hud_queue_prefix, sizeof(hud_queue_prefix))) {
         logf_("bot: unsupported executable, prototype inactive");
         return FALSE;
     }
@@ -1466,12 +1507,23 @@ static BOOL bot_install(void) {
         VirtualProtect(tick_entry, vtable_range, protection, &protection);
         return FALSE;
     }
+    DWORD taunt_protection;
+    if (!VirtualProtect(taunt_call, sizeof(taunt_original), PAGE_EXECUTE_READWRITE, &taunt_protection)) {
+        VirtualProtect(lobby_draw_entry, sizeof(*lobby_draw_entry), lobby_protection, &lobby_protection);
+        VirtualProtect(roster_slots_call, roster_range, roster_protection, &roster_protection);
+        VirtualProtect(receive_branch, sizeof(receive_original), receive_protection, &receive_protection);
+        VirtualProtect(damage_branch, damage_range, damage_protection, &damage_protection);
+        VirtualProtect(tick_entry, vtable_range, protection, &protection);
+        return FALSE;
+    }
 
     bot_write_branch(damage_branch, sizeof(damage_original), 0xe9, (UINT_PTR)bot_route_damage);
     bot_write_branch(receive_branch, sizeof(receive_original), 0xe9, (UINT_PTR)bot_receive_damage);
     bot_write_branch(death_branch, sizeof(death_original), 0xe9, (UINT_PTR)bot_confirm_death);
     bot_write_branch(roster_slots_call, sizeof(roster_slots_original), 0xe8, (UINT_PTR)bot_roster_slots);
     bot_write_branch(roster_eligible_call, sizeof(roster_eligible_original), 0xe8, (UINT_PTR)bot_roster_eligible);
+    bot_write_branch(taunt_call, sizeof(taunt_original), 0xe8, (UINT_PTR)bot_dispatch_taunt);
+    VirtualProtect(taunt_call, sizeof(taunt_original), taunt_protection, &taunt_protection);
     VirtualProtect(roster_slots_call, roster_range, roster_protection, &roster_protection);
     VirtualProtect(receive_branch, sizeof(receive_original), receive_protection, &receive_protection);
     VirtualProtect(damage_branch, damage_range, damage_protection, &damage_protection);
