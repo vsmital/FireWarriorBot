@@ -564,6 +564,15 @@ static BOOL bot_on_oppression_ledge(const BotVector *point) {
            fabsf(point->z) < 22.0f && point->y > -2.85f && point->y < -1.7f;
 }
 
+static BOOL bot_unsafe_nav_floor(const BotVector *point) {
+    /* Prisoners has a thin collision lip above the lower spiral under the
+     * red flag. Keep the lower floor and the adjacent walkway in the graph. */
+    return bot_on_oppression_ledge(point) ||
+           (bot_ctf_match && !strcmp(bot_match_map, "M_CTF1") &&
+            point->x >= 17.0f && point->x <= 27.5f && point->z >= 3.25f && point->z <= 8.25f &&
+            point->y > -5.94f && point->y < -5.75f);
+}
+
 /* Check both sides of the route and sample its floor so a line through
  * open air, a railing or a ledge does not count as a walkable segment. */
 static BOOL bot_walkable_segment(const void *world, const void *ignore,
@@ -588,7 +597,7 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
                          from->z + (to->z - from->z) * fraction, 1.0f};
         BotRayHit floor;
         if (!bot_trace_native(&down, world, 5, &ray, 1.45f, ignore, &floor) ||
-            bot_on_oppression_ledge(&floor.position)) return FALSE;
+            bot_unsafe_nav_floor(&floor.position)) return FALSE;
     }
     return TRUE;
 }

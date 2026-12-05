@@ -92,7 +92,7 @@ static BOOL bot_switch_empty_weapon(Bot *bot, unsigned slot, unsigned char *acto
 }
 
 static WORD bot_nav_add(const BotVector *point) {
-    if (bot_on_oppression_ledge(point) || bot_nav_count + 1 >= BOT_NAV_CAPACITY) return 0;
+    if (bot_unsafe_nav_floor(point) || bot_nav_count + 1 >= BOT_NAV_CAPACITY) return 0;
     WORD index = ++bot_nav_count;
     bot_nav_nodes[index] = (BotNavNode){.point = *point};
     bot_nav_nodes[index].point.w = 1.0f;

@@ -59,5 +59,6 @@ Offline bots
   The shared navigation planner can skip consecutive waypoints when the
   direct route has clearance and floor support. Flag runs can span the
   whole map and replan as bots complete each leg.
+  Prisoners CTF routes avoid the narrow collision lip below the red flag.
   On Oppression, bots route around the raised trim along the central
   corridors and step down to the adjacent floor if they get onto it.
