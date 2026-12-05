@@ -1,7 +1,8 @@
 # FireWarriorBot
 
-FireWarriorBot adds offline bots to Deathmatch and Team Deathmatch in the
-Steam version of Warhammer 40,000: Fire Warrior. It builds on the
+FireWarriorBot adds offline bots to Deathmatch, Team Deathmatch, and
+Capture the Flag in the Steam version of Warhammer 40,000: Fire Warrior.
+It builds on the
 [Fire Warrior Multiplayer Restored v0.7 beta patch](https://www.moddb.com/games/warhammer-40000-fire-warrior/downloads/fire-warrior-multiplayer-restored),
 which restored multiplayer after GameSpy shut down. The patch loads through
 dxwrapper by Elisha Riedlinger.
@@ -19,6 +20,10 @@ dxwrapper by Elisha Riedlinger.
 
 Deathmatch supports Divided, Assault, Intervention, and Redemption.
 Team Deathmatch supports Prisoners, Oppression, Deception, and Ballistic.
+Capture the Flag currently supports Prisoners. Select **Capture the Flag**
+in the host lobby to play it. Bots pursue the enemy flag, carry it home,
+and try to return their own dropped flag. The game applies its usual
+flag and team scoring rules.
 
 ## Bot controls
 
@@ -30,7 +35,7 @@ Team Deathmatch supports Prisoners, Oppression, Deception, and Ballistic.
 | During a round | **F9** | Remove the highest-numbered bot, even if it is waiting to respawn. |
 | During a round | **F7** | End the round and return to the lobby through the results screen. |
 
-The next round uses the bot count selected in the lobby. In Team Deathmatch,
+The next round uses the bot count selected in the lobby. In team modes,
 odd-numbered bots join the opposing team and even-numbered bots join yours.
 Removing a bot preserves points already earned by either team. A bot added
 to a reused slot starts with zero individual points.

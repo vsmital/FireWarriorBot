@@ -226,6 +226,49 @@ static void bot_nav_prisoners_links(const void *world, const void *ignore) {
     }
 }
 
+static void bot_nav_flag_links(const void *world, const void *ignore) {
+    const BotVector down = {0, -1, 0, 0};
+    for (unsigned team = 0; team < 2; ++team) {
+        const unsigned char *flag = bot_ctf_flag(team);
+        if (!flag) continue;
+        const BotVector home = bot_ctf_floor(world, flag, (const BotVector *)(flag + 0x160));
+        unsigned old_count = bot_nav_count;
+        /* Touch the flag from beside its stand, where the actor can fit. */
+        for (unsigned side = 0; side < 8; ++side) {
+            float angle = 0.7853981634f * side;
+            BotVector start = {home.x + 1.1f * sinf(angle), home.y + 0.7f,
+                               home.z + 1.1f * cosf(angle), 1};
+            BotRayHit ground;
+            if (bot_trace_native(&down, world, 5, &start, 1.6f, flag + 4, &ground))
+                bot_nav_add(&ground.position);
+        }
+        /* Small platforms and their approaches can fall between coarse grid points. */
+        for (int x = -6; x <= 6; ++x) {
+            for (int z = -6; z <= 6; ++z) {
+                BotVector sample = {home.x + 1.5f * x, home.y + 2.5f, home.z + 1.5f * z, 1};
+                for (unsigned layer = 0; layer < 2; ++layer) {
+                    BotRayHit floor;
+                    if (!bot_trace_native(&down, world, 5, &sample, sample.y - home.y + 6.0f, ignore, &floor)) break;
+                    bot_nav_add(&floor.position);
+                    sample.y = floor.position.y - 0.65f;
+                    if (sample.y < home.y - 5.9f) break;
+                }
+            }
+        }
+        for (unsigned i = old_count + 1; i <= bot_nav_count; ++i) {
+            const BotVector *a = &bot_nav_nodes[i].point;
+            for (unsigned j = 1; j < i; ++j) {
+                const BotVector *b = &bot_nav_nodes[j].point;
+                float distance = bot_ground_distance(a, b);
+                if (distance < 0.65f || distance > (j <= old_count ? 4.5f : 2.2f) ||
+                    fabsf(a->y - b->y) > 2.0f) continue;
+                if (bot_nav_walkable(world, ignore, a, b) && bot_nav_walkable(world, ignore, b, a))
+                    bot_nav_link(i, j);
+            }
+        }
+    }
+}
+
 static void bot_nav_build(BotMap map, const unsigned char *mission, const void *world, const void *ignore) {
     DWORD started = GetTickCount();
     const BotNavLayout *layout = &bot_nav_layouts[map];
@@ -269,6 +312,7 @@ static void bot_nav_build(BotMap map, const unsigned char *mission, const void *
     }
 
     if (map == BOT_MAP_TEAM_PRISONERS) bot_nav_prisoners_links(world, ignore);
+    if (bot_ctf_match) bot_nav_flag_links(world, ignore);
 
     const unsigned char *const *markers = (const unsigned char *const *)bot_pointer(mission, 0xc8);
     DWORD count = bot_word(mission, 0x90);
@@ -287,17 +331,18 @@ static void bot_nav_build(BotMap map, const unsigned char *mission, const void *
           layout->name, bot_nav_count, bot_nav_pickup_count, GetTickCount() - started);
 }
 
-static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsigned char *actor,
-                          const BotVector *position, DWORD now) {
+static BOOL bot_nav_route(Bot *bot, unsigned slot, const void *world, unsigned char *actor,
+                          const BotVector *position, const BotVector *objective, DWORD now) {
+    BotRoam *roam = &bot->roam;
     WORD start = bot_nav_nearest(world, actor + 4, position, bot_nav_count);
     if (!start) return FALSE;
     WORD parent[BOT_NAV_CAPACITY] = {0};
     WORD queue[BOT_NAV_CAPACITY] = {start};
-    BYTE depth[BOT_NAV_CAPACITY] = {0};
+    WORD depth[BOT_NAV_CAPACITY] = {0};
     parent[start] = start;
     unsigned queued = 1;
     WORD goal = 0, local_goal = 0;
-    float best = -1.0f;
+    float best = objective ? HUGE_VALF : -1.0f;
     BOOL away_from_encounter = bot_ground_distance(position, &bot_nav_encounter_area) > 18.0f ||
                                fabsf(position->y - bot_nav_encounter_area.y) > 4.0f;
     if (!roam->random) roam->random = (now ^ (slot * 0x9e3779b9u)) | 1;
@@ -306,7 +351,17 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
         const BotNavNode *node = &bot_nav_nodes[current];
         unsigned steps = depth[current];
         if (steps > depth[local_goal]) local_goal = current;
-        if (steps >= 5 && current != roam->last_goal) {
+        if (objective) {
+            float distance = bot_ground_distance(&node->point, objective);
+            float height = fabsf(node->point.y - objective->y);
+            float clearance = distance + 2.0f * height;
+            float cost = clearance + 0.06f * steps;
+            if (clearance < 10.0f && cost < best && ((distance <= 1.2f && height < 0.8f) ||
+                                bot_nav_walkable(world, actor + 4, &node->point, objective))) {
+                best = cost;
+                goal = current;
+            }
+        } else if (steps >= 5 && current != roam->last_goal) {
             roam->random = roam->random * 1664525u + 1013904223u;
             float cost = (roam->random >> 28) + fminf(steps, 20.0f) -
                          fabsf(20.0f - steps) * 0.6f;
@@ -318,10 +373,12 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
                 best = cost;
             }
         }
-        if (steps >= BOT_NAV_ROUTE_LENGTH - 1) continue;
+        if (!objective && steps >= BOT_NAV_ROUTE_LENGTH - 1) continue;
         for (unsigned i = 0; i < node->link_count; ++i) {
             WORD next = node->links[i];
             if (parent[next]) continue;
+            if (current == start && bot_ground_distance(position, &node->point) < 1.75f &&
+                bot_recently_blocked(bot, position, &bot_nav_nodes[next].point, now)) continue;
             parent[next] = current;
             depth[next] = steps + 1;
             queue[queued++] = next;
@@ -329,7 +386,7 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
     }
     roam->pickup = 0;
     float best_pickup = 0.0f;
-    for (unsigned i = 0; i < bot_nav_pickup_count; ++i) {
+    for (unsigned i = 0; !objective && i < bot_nav_pickup_count; ++i) {
         const BotNavPickup *item = &bot_nav_pickups[i];
         if (i + 1 == roam->passed_pickup || !parent[item->node]) continue;
         float need = bot_nav_pickup_need(item, actor);
@@ -341,11 +398,13 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
     }
     roam->passed_pickup = 0;
     /* A small connected area may only have room for a short patrol. */
-    if (!goal) goal = local_goal;
+    if (!goal && !objective) goal = local_goal;
     if (!goal) return FALSE;
+    roam->last_goal = goal;
+    /* A flag route may span the whole map. Follow the first leg and replan there. */
+    while (depth[goal] >= BOT_NAV_ROUTE_LENGTH) goal = parent[goal];
     roam->next = 0;
     roam->count = depth[goal] + 1;
-    roam->last_goal = goal;
     for (unsigned i = roam->count; i > 0; --i) {
         roam->nodes[i - 1] = goal;
         goal = parent[goal];
@@ -353,7 +412,8 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
     roam->step_started = now;
     const BotVector *dest = &bot_nav_nodes[roam->last_goal].point;
     logf_("bot %u: %s toward %.2f %.2f %.2f via %u points", slot,
-          roam->pickup ? "seeking pickup" : "roaming", dest->x, dest->y, dest->z, roam->count);
+          objective ? "routing for flag" : roam->pickup ? "seeking pickup" : "roaming",
+          dest->x, dest->y, dest->z, roam->count);
     return TRUE;
 }
 
@@ -370,9 +430,24 @@ static void bot_nav_collect(const BotNavPickup *item, unsigned slot, unsigned ch
 }
 
 static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned char *actor,
-                          const BotVector *position, DWORD now) {
+                          const BotVector *position, const BotVector *objective, DWORD now) {
     BotRoam *roam = &bot->roam;
     const void *ignore = actor + 4;
+    if (!!objective != roam->has_objective ||
+        (objective && (bot_ground_distance(objective, &roam->objective) > 1.5f ||
+                       fabsf(objective->y - roam->objective.y) > 0.9f))) {
+        roam->has_objective = objective != NULL;
+        if (objective) roam->objective = *objective;
+        roam->count = roam->next = roam->pickup = 0;
+        roam->retry_at = 0;
+        bot->detour_started = bot->progress_checked = 0;
+        bot->has_goal = bot->following_trail = FALSE;
+    }
+    if (objective && bot_ground_distance(position, objective) < 0.65f &&
+        fabsf(position->y - objective->y) < 0.75f) {
+        bot->has_goal = FALSE;
+        return;
+    }
     const BotNavPickup *item = roam->pickup ? &bot_nav_pickups[roam->pickup - 1] : NULL;
     if (roam->count && ((item && !bot_nav_pickup_need(item, actor)) || now - roam->step_started >= 5000)) {
         roam->passed_pickup = roam->pickup;
@@ -383,9 +458,11 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         bot->detour_started = bot->progress_checked = 0;
         bot->has_goal = bot->following_trail = FALSE;
     }
-    if (roam->next >= roam->count && !item) {
+    if (roam->next >= roam->count && !item &&
+        !(objective && bot_nav_walkable(world, ignore, position, objective))) {
         if (roam->retry_at && (LONG)(now - roam->retry_at) < 0) return;
-        if (!bot_nav_route(roam, slot, world, actor, position, now)) {
+        if (!bot_nav_route(bot, slot, world, actor, position, objective, now) &&
+            !(objective && bot_nav_route(bot, slot, world, actor, position, NULL, now))) {
             const BotVector *landing = bot_nav_lower_landing(world, ignore, position);
             bot->has_goal = landing != NULL;
             roam->retry_at = now + (landing ? 800 : 1400);
@@ -407,9 +484,23 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         roam->step_started = now;
         ++roam->next;
     }
+    if (roam->next < roam->count) {
+        unsigned furthest = roam->next + 3;
+        if (furthest >= roam->count) furthest = roam->count - 1;
+        for (unsigned next = furthest; next > roam->next; --next) {
+            const BotVector *point = &bot_nav_nodes[roam->nodes[next]].point;
+            if (bot_recently_blocked(bot, position, point, now) || !bot_nav_walkable(world, ignore, position, point))
+                continue;
+            roam->next = next;
+            roam->step_started = now;
+            bot->detour_started = bot->progress_checked = 0;
+            break;
+        }
+    }
     const BotVector *goal = NULL;
     if (roam->next < roam->count) goal = &bot_nav_nodes[roam->nodes[roam->next]].point;
     else if (item) goal = &item->point;
+    else if (objective) goal = objective;
     if (!goal) {
         bot->has_goal = FALSE;
         return;

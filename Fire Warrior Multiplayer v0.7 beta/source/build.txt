@@ -2,7 +2,7 @@ Build (any OS, needs Python):
   pip install ziglang
   python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp.asi fw_mp.c
 
-Offline Deathmatch bot prototype
+Offline bots
   Build the plugin and copy it into the isolated Steam test installation.
   Start from that directory with:
     FireWarrior.exe -host -room FWBotTest -fwbot-test -mplog
@@ -17,6 +17,8 @@ Offline Deathmatch bot prototype
   profile at match start and uses its default for missing or invalid values.
   Select Divided, Assault, Intervention, or Redemption for Deathmatch.
   For Team Deathmatch, select Prisoners, Oppression, Deception, or Ballistic.
+  For Capture the Flag, select Prisoners. Bots can take and capture flags
+  and return their team's dropped flag. The game handles flag scoring.
   Odd-numbered bots join the opposing team, and even-numbered bots join
   your team. Seven bots fill a 4v4 match.
   Press F7 during play to finish through the results screen and return to
@@ -50,7 +52,10 @@ Offline Deathmatch bot prototype
   it. When pursuing a player on another floor, bots can follow
   Prisoners' east and west ramps in either direction. They still use local
   detours to reach the ramp entrances.
-  On Divided and the Team Deathmatch maps, bots can roam from their first
+  On Divided and the supported team maps, bots can roam from their first
   spawn. Visible opponents, recently seen opponents, and moving teammates
   take priority over roaming. Team Deathmatch bots also seek health when
   injured and collect supported weapons or ammo using the game's pickup rules.
+  The shared navigation planner can skip consecutive waypoints when the
+  direct route has clearance and floor support. Flag runs can span the
+  whole map and replan as bots complete each leg.

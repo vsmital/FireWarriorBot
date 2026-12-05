@@ -72,7 +72,7 @@ try {
     if ($session -eq 0) { throw 'The multiplayer session table is not loaded.' }
     $statistics = Read-GameWord 0x7be83c
     $rules = Read-GameWord 0x7be838
-    $teamMatch = $rules -and (Read-GameWord ($rules + 0x14)) -eq 1
+    $teamMatch = $rules -and (Read-GameWord ($rules + 0x14)) -in @(1, 2)
 
     for ($slot = 0; $slot -lt 8; $slot++) {
         $actor = Read-GameWord ($actorTable + 4 * $slot)

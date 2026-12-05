@@ -25,7 +25,7 @@ static LobbyDraw bot_original_lobby_draw = (LobbyDraw)0x004f7e60;
 typedef enum {
     BOT_MAP_UNSUPPORTED, BOT_MAP_DIVIDED, BOT_MAP_ASSAULT, BOT_MAP_INTERVENTION,
     BOT_MAP_REDEMPTION, BOT_MAP_TEAM_PRISONERS, BOT_MAP_TEAM_OPPRESSION,
-    BOT_MAP_TEAM_DECEPTION, BOT_MAP_TEAM_BALLISTIC
+    BOT_MAP_TEAM_DECEPTION, BOT_MAP_TEAM_BALLISTIC,
 } BotMap;
 typedef enum {
     BOT_DIFFICULTY_EASY, BOT_DIFFICULTY_NORMAL, BOT_DIFFICULTY_HARD, BOT_DIFFICULTY_COUNT
@@ -49,7 +49,7 @@ static const unsigned char *bot_mission;
 static unsigned bot_lobby_count = 2, bot_match_count;
 static BotDifficulty bot_lobby_difficulty = BOT_DIFFICULTY_NORMAL, bot_match_difficulty;
 static BotDifficultyProfile bot_match_profile;
-static BOOL bot_team_match, bot_use_detour_history;
+static BOOL bot_team_match, bot_ctf_match, bot_use_detour_history;
 static DWORD bot_teams[BOT_COUNT + 1];
 static BotVector bot_host_route[BOT_HOST_ROUTE_LENGTH];
 static unsigned bot_host_route_count, bot_host_route_total;
@@ -84,6 +84,8 @@ typedef struct {
     WORD last_goal;
     unsigned next, count, pickup, passed_pickup;
     DWORD step_started, retry_at, random;
+    BotVector objective;
+    BOOL has_objective;
 } BotRoam;
 
 typedef struct {
@@ -131,7 +133,8 @@ static BotMap bot_map(const unsigned char *descriptor) {
     if (!memcmp(id, "M_DM2", sizeof("M_DM2"))) return BOT_MAP_ASSAULT;
     if (!memcmp(id, "M_DM3", sizeof("M_DM3"))) return BOT_MAP_INTERVENTION;
     if (!memcmp(id, "M_DM4", sizeof("M_DM4"))) return BOT_MAP_REDEMPTION;
-    if (!memcmp(id, "M_TDM1", sizeof("M_TDM1"))) return BOT_MAP_TEAM_PRISONERS;
+    if (!memcmp(id, "M_TDM1", sizeof("M_TDM1")) || !memcmp(id, "M_CTF1", sizeof("M_CTF1")))
+        return BOT_MAP_TEAM_PRISONERS;
     if (!memcmp(id, "M_TDM2", sizeof("M_TDM2"))) return BOT_MAP_TEAM_OPPRESSION;
     if (!memcmp(id, "M_TDM3", sizeof("M_TDM3"))) return BOT_MAP_TEAM_DECEPTION;
     if (!memcmp(id, "M_TDM4", sizeof("M_TDM4"))) return BOT_MAP_TEAM_BALLISTIC;
@@ -446,7 +449,7 @@ static void bot_log_stall(const Bot *bot, unsigned slot, const BotVector *positi
     SYSTEMTIME time;
     GetLocalTime(&time);
     const BotVector *origin = &bot->stall.origin;
-    const char *mode = bot->roaming ? "roam" : bot->strafe_started ? "strafe" :
+    const char *mode = bot->roam.has_objective ? "flag" : bot->roaming ? "roam" : bot->strafe_started ? "strafe" :
                        bot->following_host_route ? "follow" : "pursuit";
     char goal[96] = "";
     if (bot->has_goal)
@@ -883,7 +886,89 @@ static BOOL bot_plan_strafe(Bot *bot, unsigned slot, const void *world, const vo
     return FALSE;
 }
 
+enum { BOT_FLAG_DROPPED = 2, BOT_FLAG_HOME = 4, BOT_FLAG_CARRIED = 5 };
+
+static unsigned char *bot_ctf_flag(unsigned team) {
+    const unsigned char *stats = *(const unsigned char *const *)0x007be83c;
+    unsigned char *flag = stats ? bot_pointer(stats, 0x2a8 + 0xc * team) : NULL;
+    return flag && bot_word(flag, 0) == 0x0068183c ? flag : NULL;
+}
+
+static BotVector bot_ctf_floor(const void *world, const unsigned char *flag, const BotVector *point) {
+    BotVector start = *point;
+    start.y += 0.3f;
+    const BotVector down = {0.0f, -1.0f, 0.0f, 0.0f};
+    BotRayHit ground;
+    if (bot_trace_native(&down, world, 5, &start, 4.0f, flag + 4, &ground)) return ground.position;
+    return *point;
+}
+
 #include "fw_bot_roam.inc"
+
+/* The native host pickup handler takes the flag in EBX and the actor in EDX. */
+__attribute__((naked, noinline)) static void bot_ctf_touch(void *flag, void *actor, DWORD action) {
+    __asm__(".intel_syntax noprefix\n"
+            "push ebx\n"
+            "mov ebx, dword ptr [esp+8]\n"
+            "mov edx, dword ptr [esp+12]\n"
+            "mov ecx, dword ptr [esp+16]\n"
+            "mov eax, 0x004c7570\n"
+            "call eax\n"
+            "pop ebx\n"
+            "ret\n"
+            ".att_syntax prefix\n");
+}
+
+static void bot_ctf_drop(unsigned slot, unsigned char *actor) {
+    if (!bot_ctf_match || !actor) return;
+    unsigned char *flag = bot_ctf_flag(1 - bot_teams[slot]);
+    if (flag && bot_word(flag, 0x124) == BOT_FLAG_CARRIED && bot_pointer(flag, 0x15c) == actor) {
+        /* This is the same immediate drop action the host uses when a carrier leaves. */
+        ((BotCollectPickup)0x004c7d90)(flag, actor, 4);
+        logf_("bot %u: dropped the flag", slot);
+    }
+}
+
+static BOOL bot_ctf_objective(unsigned slot, unsigned char *actor, const BotVector *position,
+                              const void *world, BotVector *goal) {
+    unsigned team = bot_teams[slot];
+    unsigned char *home = bot_ctf_flag(team), *enemy = bot_ctf_flag(1 - team);
+    if (!home || !enemy) return FALSE;
+    DWORD home_state = bot_word(home, 0x124), enemy_state = bot_word(enemy, 0x124);
+    BOOL carrying = enemy_state == BOT_FLAG_CARRIED && bot_pointer(enemy, 0x15c) == actor;
+    unsigned char *target = carrying || home_state == BOT_FLAG_DROPPED || enemy_state == BOT_FLAG_CARRIED ? home : enemy;
+    DWORD state = bot_word(target, 0x124);
+    if (target == home && state == BOT_FLAG_CARRIED && !carrying) {
+        const unsigned char *carrier = bot_pointer(home, 0x15c);
+        const BotVector *point = bot_alive(carrier) ? (const BotVector *)bot_pointer(carrier, 0x44) : NULL;
+        if (point) {
+            *goal = *point;
+            return TRUE;
+        }
+    }
+    const BotVector *point = state == BOT_FLAG_CARRIED ?
+                             (const BotVector *)(target + 0x160) : (const BotVector *)bot_pointer(target, 0x44);
+    if (!point) return FALSE;
+    *goal = bot_ctf_floor(world, target, point);
+
+    BotVector eyes = {position->x, position->y + 0.8f, position->z, 1};
+    BotVector contact = {goal->x, goal->y + 0.8f, goal->z, 1};
+    if ((state == BOT_FLAG_HOME || state == BOT_FLAG_DROPPED) &&
+        bot_ground_distance(position, goal) < 1.35f && fabsf(position->y - goal->y) < 0.9f &&
+        (bot_ground_distance(position, goal) < 0.1f || bot_visible(world, &eyes, &contact, actor + 4, target + 4))) {
+        unsigned char action = ((unsigned char (__attribute__((thiscall)) *)(void *, unsigned))0x004c7ce0)(target, slot);
+        if (action != 1) {
+            bot_ctf_touch(target, actor, action);
+            if (bot_word(enemy, 0x124) == BOT_FLAG_CARRIED && bot_pointer(enemy, 0x15c) == actor && !carrying)
+                logf_("bot %u: took the enemy flag", slot);
+            else if (carrying && bot_word(enemy, 0x124) == BOT_FLAG_HOME)
+                logf_("bot %u: captured the enemy flag", slot);
+            else if (target == home && state == BOT_FLAG_DROPPED && bot_word(home, 0x124) == BOT_FLAG_HOME)
+                logf_("bot %u: returned its team's flag", slot);
+        }
+    }
+    return TRUE;
+}
 
 static BOOL bot_spawn_occupied(const BotVector *position, unsigned slot) {
     for (unsigned other = 0; other <= bot_match_count; ++other) {
@@ -1182,6 +1267,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
             bot->last_health = health;
         }
         if (!health && !bot->died) {
+            bot_ctf_drop(slot, actor);
             bot->died = now;
             logf_("bot %u: killed, respawn pending", slot);
         }
@@ -1266,8 +1352,10 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         }
         BOOL follows_host = selected == 0 && !bot_is_opponent(slot, selected) && bot_host_last_moved &&
                             now - bot_host_last_moved < 20000;
-        BOOL roaming = bot_nav_count && !follows_host && !sees_enemy && !looking_for_enemy;
-        if (roaming) selected = slot;
+        BotVector objective;
+        BOOL flag_run = bot_ctf_match && bot_ctf_objective(slot, actor, position, world, &objective);
+        BOOL roaming = bot_nav_count && (flag_run || (!follows_host && !sees_enemy && !looking_for_enemy));
+        if (roaming && !flag_run) selected = slot;
         if (roaming != bot->roaming) {
             bot->roaming = roaming;
             bot->has_goal = bot->following_trail = bot->following_host_route = FALSE;
@@ -1284,8 +1372,11 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
             bot->trail_next = bot->trail_count = 0;
             bot->autogun_rounds = 0;
             bot->clear_since = 0;
-            bot->detour_started = bot->progress_checked = 0;
-            bot->has_goal = bot->following_trail = bot->shot_blocked = FALSE;
+            if (!flag_run) {
+                bot->detour_started = bot->progress_checked = 0;
+                bot->has_goal = bot->following_trail = FALSE;
+            }
+            bot->shot_blocked = FALSE;
             if (selected != slot) logf_("bot %u: %s slot %u", slot,
                                        bot_is_opponent(slot, selected) ? "targeting" : "following teammate in", selected);
         }
@@ -1294,7 +1385,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
                                  opponent ? (const BotVector *)bot_pointer(opponent, 0x44) : NULL;
         if (!sees_enemy) bot->strafe_started = 0;
         if (roaming) {
-            bot_plan_roam(bot, slot, world, actor, position, now);
+            bot_plan_roam(bot, slot, world, actor, position, flag_run ? &objective : NULL, now);
         } else if (point) {
             bot_record_trail(bot, point);
             const BotVector *waypoint = NULL;
@@ -1326,7 +1417,9 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     if (enemy_position) bot_record_trail(bot, enemy_position);
     float distance = bot_ground_distance(position, &bot->goal);
     BOOL moving = (alive || bot->roaming) && bot->has_goal && distance > 0.28f;
-    bot_check_stall(bot, slot, position, now, moving || (bot->roaming && !bot->has_goal));
+    BOOL waiting_at_flag = bot->roam.has_objective && bot_ground_distance(position, &bot->roam.objective) < 1.35f &&
+                           fabsf(position->y - bot->roam.objective.y) < 0.9f;
+    bot_check_stall(bot, slot, position, now, moving || (bot->roaming && !bot->has_goal && !waiting_at_flag));
     float forward = 0.0f, sideways = 0.0f;
     if (moving) {
         float dx = (bot->goal.x - position->x) / distance;
@@ -1383,6 +1476,7 @@ static void bot_remove_from_match(unsigned char *session, unsigned char *actor, 
     if (!bot_match_count) return;
     unsigned slot = bot_match_count;
     if (actor && bot_word(actor, 0x120) == slot) {
+        bot_ctf_drop(slot, actor);
         unsigned char *controller = bot_pointer(actor, 0x16c);
         if (controller && bot_word(controller, 0) == 0x0067d174) {
             /* Match the controller state used by the native player-leave handler. */
@@ -1433,14 +1527,16 @@ static void bot_demo_tick(void *driver) {
     }
     if (bot_mission != mission || bot_participants[0] != actors[0]) {
         if (!host_controller[0x118]) return;
+        bot_ctf_match = !memcmp(descriptor + 0x10, "M_CTF", 5);
         bot_team_match = map == BOT_MAP_TEAM_PRISONERS || map == BOT_MAP_TEAM_OPPRESSION ||
-                         map == BOT_MAP_TEAM_DECEPTION || map == BOT_MAP_TEAM_BALLISTIC;
+                         map == BOT_MAP_TEAM_DECEPTION || map == BOT_MAP_TEAM_BALLISTIC || bot_ctf_match;
         bot_use_detour_history = bot_team_match || map == BOT_MAP_DIVIDED;
         if (bot_team_match) {
             const unsigned char *settings = *(const unsigned char *const *)0x007be838;
             unsigned char *statistics = *(unsigned char *const *)0x007be83c;
             DWORD host_team = bot_word(session, 0x38);
-            if (!settings || !statistics || bot_word(settings, 0x14) != 1 || host_team > 1) return;
+            if (!settings || !statistics || bot_word(settings, 0x14) != (bot_ctf_match ? 2 : 1) ||
+                host_team > 1) return;
             bot_teams[0] = host_team;
             for (unsigned slot = 1; slot <= bot_lobby_count; ++slot) {
                 bot_teams[slot] = (slot % 2) ? 1 - host_team : host_team;
