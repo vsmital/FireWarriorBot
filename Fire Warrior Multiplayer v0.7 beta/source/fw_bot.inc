@@ -98,7 +98,7 @@ typedef struct {
     BotVector enemy_position;
     const BotVector *last_respawn;
     BOOL has_goal, following_trail, spawn_failed, shot_blocked, ramp_entered;
-    BOOL following_host_route, roaming, respawned;
+    BOOL following_host_route, roaming;
 } Bot;
 
 static Bot bots[BOT_COUNT + 1];
@@ -1069,7 +1069,7 @@ static BOOL bot_is_opponent(unsigned slot, unsigned other) {
 }
 
 static unsigned bot_choose_target(const Bot *bot, unsigned slot, const BotVector *position,
-                                  const void *world, BOOL *visible) {
+                                  const void *world, BOOL prefer_visible, BOOL *visible) {
     unsigned best_slot = slot;
     float best_cost = 1.0e12f;
     const BotVector eyes = {position->x, position->y + 1.15f, position->z, 1.0f};
@@ -1085,7 +1085,7 @@ static unsigned bot_choose_target(const Bot *bot, unsigned slot, const BotVector
         BOOL clear = bot_visible(world, &eyes, &chest, bot_participants[slot] + 4, opponent + 4);
         if (!clear) cost += 6.0f;
         if (candidate == bot->target_slot) cost -= 2.0f;
-        if (bot_team_match && best_slot != slot && clear != *visible) {
+        if (prefer_visible && best_slot != slot && clear != *visible) {
             if (!clear) continue;
         } else if (cost >= best_cost) continue;
         best_cost = cost;
@@ -1169,7 +1169,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         /* In a team mode the native spawn routine chooses the model for the assigned team. */
         bot_spawn_actor(actor, bot_word(host, 0x140), &spawn_position, &rotation);
         *bot = (Bot){.started = now, .last_update = now, .last_plan = now, .target_slot = slot,
-                     .last_respawn = spawn, .respawned = bot->died != 0,
+                     .last_respawn = spawn,
                      .last_health = bot_word(actor, 0x1a8)};
         bot->spawn_failed = controller[0x118] != 1 || !bot->last_health;
         if (bot->spawn_failed) bot_participants[slot] = NULL;
@@ -1187,16 +1187,17 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     *target = *position;
     *target_velocity = (BotVector){0};
     if (now - bot->last_plan >= 200) {
+        BOOL tracks_enemy = bot_team_match || map == BOT_MAP_DIVIDED;
         BOOL visible;
-        unsigned selected = bot_choose_target(bot, slot, position, world, &visible);
+        unsigned selected = bot_choose_target(bot, slot, position, world, tracks_enemy, &visible);
         BOOL sees_enemy = visible && bot_is_opponent(slot, selected);
-        if (bot_team_match && sees_enemy) {
+        if (tracks_enemy && sees_enemy) {
             const BotVector *enemy_position = (const BotVector *)bot_pointer(bot_participants[selected], 0x44);
             bot->last_enemy = selected;
             bot->last_enemy_seen = now;
             bot->enemy_position = *enemy_position;
         }
-        BOOL looking_for_enemy = bot_team_match && !sees_enemy && bot->last_enemy_seen &&
+        BOOL looking_for_enemy = tracks_enemy && !sees_enemy && bot->last_enemy_seen &&
                                  now - bot->last_enemy_seen < 3500 && bot_alive(bot_participants[bot->last_enemy]);
         if (looking_for_enemy) {
             selected = bot->last_enemy;
@@ -1204,8 +1205,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         }
         BOOL follows_host = selected == 0 && !bot_is_opponent(slot, selected) && bot_host_last_moved &&
                             now - bot_host_last_moved < 20000;
-        BOOL can_roam = bot_team_match || (map == BOT_MAP_DIVIDED && bot->respawned);
-        BOOL roaming = can_roam && bot_nav_count && !follows_host && !sees_enemy && !looking_for_enemy;
+        BOOL roaming = bot_nav_count && !follows_host && !sees_enemy && !looking_for_enemy;
         if (roaming) selected = slot;
         if (roaming != bot->roaming) {
             bot->roaming = roaming;

@@ -296,7 +296,7 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
     BYTE depth[BOT_NAV_CAPACITY] = {0};
     parent[start] = start;
     unsigned queued = 1;
-    WORD goal = 0;
+    WORD goal = 0, local_goal = 0;
     float best = -1.0f;
     BOOL away_from_encounter = bot_ground_distance(position, &bot_nav_encounter_area) > 18.0f ||
                                fabsf(position->y - bot_nav_encounter_area.y) > 4.0f;
@@ -305,6 +305,7 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
         WORD current = queue[read];
         const BotNavNode *node = &bot_nav_nodes[current];
         unsigned steps = depth[current];
+        if (steps > depth[local_goal]) local_goal = current;
         if (steps >= 5 && current != roam->last_goal) {
             roam->random = roam->random * 1664525u + 1013904223u;
             float cost = (roam->random >> 28) + fminf(steps, 20.0f) -
@@ -339,6 +340,8 @@ static BOOL bot_nav_route(BotRoam *roam, unsigned slot, const void *world, unsig
         goal = item->node;
     }
     roam->passed_pickup = 0;
+    /* A small connected area may only have room for a short patrol. */
+    if (!goal) goal = local_goal;
     if (!goal) return FALSE;
     roam->next = 0;
     roam->count = depth[goal] + 1;

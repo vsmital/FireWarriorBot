@@ -46,6 +46,7 @@ Offline Deathmatch bot prototype
   it. When pursuing a player on another floor, bots can follow
   Prisoners' east and west ramps in either direction. They still use local
   detours to reach the ramp entrances.
-  When neither a fight nor a moving teammate takes priority, bots roam using
-  the map's sampled navigation routes. They seek health when injured and
-  collect supported weapons or compatible ammo using the game's pickup rules.
+  On Divided and the Team Deathmatch maps, bots can roam from their first
+  spawn. Visible opponents, recently seen opponents, and moving teammates
+  take priority over roaming. Team Deathmatch bots also seek health when
+  injured and collect supported weapons or ammo using the game's pickup rules.
