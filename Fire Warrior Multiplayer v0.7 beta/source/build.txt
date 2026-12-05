@@ -59,3 +59,5 @@ Offline bots
   The shared navigation planner can skip consecutive waypoints when the
   direct route has clearance and floor support. Flag runs can span the
   whole map and replan as bots complete each leg.
+  On Oppression, bots route around the raised trim along the central
+  corridors and step down to the adjacent floor if they get onto it.

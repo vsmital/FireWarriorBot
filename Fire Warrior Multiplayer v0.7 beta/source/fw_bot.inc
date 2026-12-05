@@ -50,6 +50,7 @@ static unsigned bot_lobby_count = 2, bot_match_count;
 static BotDifficulty bot_lobby_difficulty = BOT_DIFFICULTY_NORMAL, bot_match_difficulty;
 static BotDifficultyProfile bot_match_profile;
 static BOOL bot_team_match, bot_ctf_match, bot_use_detour_history;
+static BOOL bot_oppression_match;
 static DWORD bot_teams[BOT_COUNT + 1];
 static BotVector bot_host_route[BOT_HOST_ROUTE_LENGTH];
 static unsigned bot_host_route_count, bot_host_route_total;
@@ -556,6 +557,13 @@ static void bot_record_host_route(const unsigned char *host, DWORD now) {
     if (bot_host_route_count < BOT_HOST_ROUTE_LENGTH) ++bot_host_route_count;
 }
 
+static BOOL bot_on_oppression_ledge(const BotVector *point) {
+    /* The raised collision trim beside the central corridors catches actors.
+     * The adjacent corridor floor is at y=-3 and remains available. */
+    return bot_oppression_match && fabsf(point->x) >= 21.0f && fabsf(point->x) < 28.0f &&
+           fabsf(point->z) < 22.0f && point->y > -2.85f && point->y < -1.7f;
+}
+
 /* Check both sides of the route and sample its floor so a line through
  * open air, a railing or a ledge does not count as a walkable segment. */
 static BOOL bot_walkable_segment(const void *world, const void *ignore,
@@ -579,7 +587,8 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
         BotVector ray = {from->x + (to->x - from->x) * fraction, from->y + rise * fraction + 0.8f,
                          from->z + (to->z - from->z) * fraction, 1.0f};
         BotRayHit floor;
-        if (!bot_trace_native(&down, world, 5, &ray, 1.45f, ignore, &floor)) return FALSE;
+        if (!bot_trace_native(&down, world, 5, &ray, 1.45f, ignore, &floor) ||
+            bot_on_oppression_ledge(&floor.position)) return FALSE;
     }
     return TRUE;
 }
@@ -1575,6 +1584,7 @@ static void bot_demo_tick(void *driver) {
     if (bot_mission != mission || bot_participants[0] != actors[0]) {
         if (!host_controller[0x118]) return;
         bot_ctf_match = !memcmp(descriptor + 0x10, "M_CTF", 5);
+        bot_oppression_match = map == BOT_MAP_TEAM_OPPRESSION;
         bot_team_match = map == BOT_MAP_TEAM_PRISONERS || map == BOT_MAP_TEAM_OPPRESSION ||
                          map == BOT_MAP_TEAM_DECEPTION || map == BOT_MAP_TEAM_BALLISTIC || bot_ctf_match;
         bot_use_detour_history = bot_nav_supported(map);

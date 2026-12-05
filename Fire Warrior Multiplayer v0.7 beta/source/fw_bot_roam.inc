@@ -92,7 +92,7 @@ static BOOL bot_switch_empty_weapon(Bot *bot, unsigned slot, unsigned char *acto
 }
 
 static WORD bot_nav_add(const BotVector *point) {
-    if (bot_nav_count + 1 >= BOT_NAV_CAPACITY) return 0;
+    if (bot_on_oppression_ledge(point) || bot_nav_count + 1 >= BOT_NAV_CAPACITY) return 0;
     WORD index = ++bot_nav_count;
     bot_nav_nodes[index] = (BotNavNode){.point = *point};
     bot_nav_nodes[index].point.w = 1.0f;
@@ -287,10 +287,12 @@ static void bot_nav_build(BotMap map, const unsigned char *mission, const void *
         for (int z = 0; z < BOT_NAV_SIDE; ++z) {
             BotVector start = {layout->origin_x + layout->spacing * x, layout->ceiling,
                                layout->origin_z + layout->spacing * z, 1};
+            unsigned accepted = 0;
             for (unsigned layer = 0; layer < BOT_NAV_LAYERS; ++layer) {
                 BotRayHit floor;
                 if (!bot_trace_native(&down, world, 5, &start, start.y - layout->floor, ignore, &floor)) break;
-                bot_nav_grid[x][z][layer] = bot_nav_add(&floor.position);
+                WORD node = bot_nav_add(&floor.position);
+                if (node) bot_nav_grid[x][z][accepted++] = node;
                 start.y = floor.position.y - 0.65f;
                 if (start.y < layout->floor + 0.1f) break;
             }
@@ -442,6 +444,8 @@ static BOOL bot_nav_rejoin(Bot *bot, unsigned slot, const void *world, const voi
     if (!landing) return FALSE;
     bot->goal = *landing;
     bot->has_goal = TRUE;
+    bot->roam.count = bot->roam.next = 0;
+    bot->detour_started = bot->progress_checked = 0;
     bot->roam.retry_at = now + 800;
     logf_("bot %u: stepping down to rejoin navigation at %.2f %.2f %.2f",
           slot, landing->x, landing->y, landing->z);
@@ -461,6 +465,10 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         roam->retry_at = 0;
         bot->detour_started = bot->progress_checked = 0;
         bot->has_goal = bot->following_trail = FALSE;
+    }
+    if (bot_on_oppression_ledge(position)) {
+        if (bot->has_goal && roam->retry_at && (LONG)(now - roam->retry_at) < 0) return;
+        if (bot_nav_rejoin(bot, slot, world, ignore, position, now)) return;
     }
     if (objective && bot_ground_distance(position, objective) < 0.65f &&
         fabsf(position->y - objective->y) < 0.75f) {
