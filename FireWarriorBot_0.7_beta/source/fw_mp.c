@@ -178,6 +178,28 @@ static void apply_patches(const char *cl) {
 
 #include "fw_bot.inc"
 
+static BOOL command_has_flag(const char *command, const char *flag) {
+    size_t flag_length = strlen(flag);
+    while (*command) {
+        while (*command == ' ' || *command == '\t') ++command;
+        const char *start = command;
+        BOOL quoted = FALSE;
+        unsigned backslashes = 0;
+        while (*command && (quoted || (*command != ' ' && *command != '\t'))) {
+            if (*command == '"' && !(backslashes & 1)) quoted = !quoted;
+            backslashes = *command == '\\' ? backslashes + 1 : 0;
+            ++command;
+        }
+        size_t length = command - start;
+        if (length >= 2 && start[0] == '"' && command[-1] == '"') {
+            ++start;
+            length -= 2;
+        }
+        if (length == flag_length && !memcmp(start, flag, length)) return TRUE;
+    }
+    return FALSE;
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
     if (why == DLL_PROCESS_ATTACH) {
         char exe[MAX_PATH], path[MAX_PATH], *b, *d;
@@ -191,10 +213,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
         { char name[64]; snprintf(name, sizeof name, "%s", b); *b = 0; snprintf(path, sizeof path, "%sfw_mp_%s.log", exe, name); }
         { char flag[MAX_PATH]; snprintf(flag, sizeof flag, "%sfw_mp_log.txt", exe);
           if (strstr(GetCommandLineA(), "-mplog") || GetFileAttributesA(flag) != INVALID_FILE_ATTRIBUTES) lg = fopen(path, "w"); }
-        logf_("fw_mp v7 loaded, command line: %s", GetCommandLineA());
-        apply_patches(GetCommandLineA());
-        if (strstr(GetCommandLineA(), " -fwbot-test") && strstr(GetCommandLineA(), " -host") &&
-            !strstr(GetCommandLineA(), " -client")) bot_test = bot_install();
+        const char *command = GetCommandLineA();
+        logf_("fw_mp v7 loaded, command line: %s", command);
+        apply_patches(command);
+        if ((command_has_flag(command, "-fwbot") || command_has_flag(command, "-fwbot-test")) &&
+            command_has_flag(command, "-host") && !command_has_flag(command, "-client")) bot_test = bot_install();
         iat(0x650348, my_sendto, (void**)&o_sendto);
         iat(0x650340, my_recvfrom, (void**)&o_recvfrom);
         if (*(unsigned short*)0x401186 == 0x0875 || *(unsigned short*)0x401186 == 0x08EB)

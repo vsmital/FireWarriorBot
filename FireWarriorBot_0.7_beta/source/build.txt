@@ -5,7 +5,8 @@ Build (any OS, needs Python):
 Offline bots
   Build the plugin and copy it into the isolated Steam test installation.
   Start from that directory with:
-    FireWarrior.exe -host -room FWBotTest -fwbot-test -mplog
+    FireWarrior.exe -host -room FWBotTest -fwbot -mplog
+  Existing launch shortcuts can still use -fwbot-test.
   In the host lobby, press F6 to cycle through 0 to 7 bots. The default is 2.
   Press F5 in the lobby to cycle Easy, Normal, and Hard. The default is
   Normal. The selected difficulty applies to the next match. Easy and

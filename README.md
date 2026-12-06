@@ -16,8 +16,10 @@ dxwrapper by Elisha Riedlinger.
 3. From the game folder, run this command in PowerShell to open the host lobby.
 
    ```powershell
-   .\FireWarrior.exe -host -room FWBotTest -fwbot-test -mplog
+   .\FireWarrior.exe -host -room FWBotTest -fwbot -mplog
    ```
+
+Existing launch shortcuts using `-fwbot-test` still work.
 
 Deathmatch supports Divided, Assault, Intervention, and Redemption.
 Bots patrol from their first spawn on all four maps when they have no
