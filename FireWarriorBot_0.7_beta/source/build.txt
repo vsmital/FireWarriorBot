@@ -1,5 +1,5 @@
 Build (any OS, needs Python):
-  pip install ziglang
+  python -m pip install ziglang==0.13.0
   python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp.asi fw_mp.c
 
 Offline bots

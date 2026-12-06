@@ -1,6 +1,9 @@
 # Track only the mod source, default settings, and investigation notes.
 /*
 !/.gitignore
+!/.github/
+/.github/*
+!/.github/workflows/
 
 !/FireWarriorBot_0.7_beta/
 /FireWarriorBot_0.7_beta/*
