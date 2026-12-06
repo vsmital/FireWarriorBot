@@ -10,7 +10,7 @@ dxwrapper by Elisha Riedlinger.
 ## Start an offline bot match
 
 1. Install the original multiplayer patch in a test copy of the Steam game.
-2. Build the modified `fw_mp.asi` using the [build instructions](Fire%20Warrior%20Multiplayer%20v0.7%20beta/source/build.txt).
+2. Build the modified `fw_mp.asi` using the [build instructions](FireWarriorBot_0.7_beta/source/build.txt).
    Copy it into that game folder, replacing the patch's `fw_mp.asi`.
 3. From the game folder, run this command in PowerShell to open the host lobby.
 
@@ -46,7 +46,7 @@ to a reused slot starts with zero individual points.
 
 ## Tune bot difficulty
 
-Copy the supplied [`fw_bots.ini`](Fire%20Warrior%20Multiplayer%20v0.7%20beta/source/fw_bots.ini)
+Copy the supplied [`fw_bots.ini`](FireWarriorBot_0.7_beta/source/fw_bots.ini)
 next to `FireWarrior.exe`. Edit the `[Easy]`, `[Normal]`, or `[Hard]` section
 and select that profile with **F5** in the lobby. The game reads the file at
 the start of each match and uses the built-in default for any missing or

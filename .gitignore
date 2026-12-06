@@ -2,15 +2,15 @@
 /*
 !/.gitignore
 
-!/Fire Warrior Multiplayer v0.7 beta/
-/Fire Warrior Multiplayer v0.7 beta/*
-!/Fire Warrior Multiplayer v0.7 beta/README.txt
-!/Fire Warrior Multiplayer v0.7 beta/source/
-/Fire Warrior Multiplayer v0.7 beta/source/*
-!/Fire Warrior Multiplayer v0.7 beta/source/*.c
-!/Fire Warrior Multiplayer v0.7 beta/source/*.inc
-!/Fire Warrior Multiplayer v0.7 beta/source/build.txt
-!/Fire Warrior Multiplayer v0.7 beta/source/fw_bots.ini
+!/FireWarriorBot_0.7_beta/
+/FireWarriorBot_0.7_beta/*
+!/FireWarriorBot_0.7_beta/README.txt
+!/FireWarriorBot_0.7_beta/source/
+/FireWarriorBot_0.7_beta/source/*
+!/FireWarriorBot_0.7_beta/source/*.c
+!/FireWarriorBot_0.7_beta/source/*.inc
+!/FireWarriorBot_0.7_beta/source/build.txt
+!/FireWarriorBot_0.7_beta/source/fw_bots.ini
 
 !/investigation/
 /investigation/*
