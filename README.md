@@ -61,8 +61,8 @@ The supplied file starts with these values.
 
 ```ini
 [Easy]
-ReactionMs=700
-SpreadAt30=1.85
+ReactionMs=1100
+SpreadAt30=3.2
 
 [Normal]
 ReactionMs=350

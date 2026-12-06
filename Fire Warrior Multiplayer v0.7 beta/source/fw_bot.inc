@@ -39,7 +39,7 @@ typedef struct {
 } BotDifficultyProfile;
 
 static const BotDifficultyProfile bot_difficulties[BOT_DIFFICULTY_COUNT] = {
-    [BOT_DIFFICULTY_EASY] = {"Easy", L"Difficulty: Easy    F5", 700, 1.85f},
+    [BOT_DIFFICULTY_EASY] = {"Easy", L"Difficulty: Easy    F5", 1100, 3.2f},
     [BOT_DIFFICULTY_NORMAL] = {"Normal", L"Difficulty: Normal    F5", 350, 0.95f},
     [BOT_DIFFICULTY_HARD] = {"Hard", L"Difficulty: Hard    F5", 0, 0.0f},
 };
@@ -1279,6 +1279,8 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
     if (bot->shot_blocked) logf_("bot %u: reacquired firing line", slot);
     bot->shot_blocked = FALSE;
+    if (bot_switch_for_range(bot, slot, actor, weapon, weapon_slot,
+                             ground_distance_squared + dy * dy, now)) return;
     const BotDifficultyProfile *difficulty = &bot_match_profile;
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;

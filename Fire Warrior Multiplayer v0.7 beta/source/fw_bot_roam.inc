@@ -1,7 +1,7 @@
 /* Navigation sampled from the loaded map's collision. Node 0 is unused. */
 enum {
-    BOT_NAV_SIDE = 43, BOT_NAV_LAYERS = 4,
-    BOT_NAV_CAPACITY = 2400, BOT_NAV_LINKS = 16, BOT_NAV_PICKUPS = 96,
+    BOT_NAV_SIDE = 64, BOT_NAV_STANDARD_SIDE = 43, BOT_NAV_LAYERS = 4,
+    BOT_NAV_CAPACITY = 3300, BOT_NAV_LINKS = 16, BOT_NAV_PICKUPS = 96,
 };
 
 typedef struct {
@@ -18,7 +18,7 @@ typedef struct {
 } BotNavLayout;
 
 static const BotNavLayout bot_nav_layouts[] = {
-    [BOT_MAP_DIVIDED] = {"Divided", -111, -12, 12, -8, 4.5f, {-16, 3.7f, 76, 1}},
+    [BOT_MAP_DIVIDED] = {"Divided", -111, -12, 12, -8, 3, {-16, 3.7f, 76, 1}},
     [BOT_MAP_ASSAULT] = {"Assault", -88, -37, 22, -7, 2.5f, {-40, 0.6f, -20, 1}},
     [BOT_MAP_INTERVENTION] = {"Intervention", -75, -65, 12, -14, 2.75f, {-23.67f, -3.96f, -35.31f, 1}},
     [BOT_MAP_REDEMPTION] = {"Redemption", -100, -45, -67, -84, 2.75f, {-46.78f, -75.86f, 3.6f, 1}},
@@ -74,21 +74,41 @@ __attribute__((naked, noinline)) static void bot_toggle_weapon(void *actor) {
             ".att_syntax prefix\n");
 }
 
+static BOOL bot_try_weapon_switch(Bot *bot, unsigned slot, unsigned char *actor,
+                                  DWORD equipped, DWORD backup_kind, DWORD now) {
+    if (bot->last_switch && now - bot->last_switch < 2500) return FALSE;
+    bot_toggle_weapon(actor);
+    bot->last_switch = now;
+    if (bot_word(actor, 0x184) != 1 - equipped) return FALSE;
+    bot->reload_started = 0;
+    bot->autogun_rounds = 0;
+    logf_("bot %u: switching to weapon 0x%02lx", slot, backup_kind);
+    return TRUE;
+}
+
 static BOOL bot_switch_empty_weapon(Bot *bot, unsigned slot, unsigned char *actor,
                                     const unsigned char *weapon, DWORD equipped, DWORD now) {
     if (equipped > 1 || bot_ammo_reserve(actor, bot_weapon_kind(weapon))) return FALSE;
     const unsigned char *backup = bot_pointer(actor, 0x174 + 4 * (1 - equipped));
     DWORD backup_kind = bot_weapon_kind(backup);
     if (!backup_kind || (!bot_word(backup, 0x144) && !bot_ammo_reserve(actor, backup_kind))) return FALSE;
-    if (!bot->last_switch || now - bot->last_switch >= 2500) {
-        bot_toggle_weapon(actor);
-        bot->last_switch = now;
-        if (bot_word(actor, 0x184) == 1 - equipped) {
-            bot->reload_started = 0;
-            logf_("bot %u: switching to loaded weapon 0x%02lx", slot, backup_kind);
-        }
-    }
+    bot_try_weapon_switch(bot, slot, actor, equipped, backup_kind, now);
     return TRUE;
+}
+
+static BOOL bot_switch_for_range(Bot *bot, unsigned slot, unsigned char *actor,
+                                 const unsigned char *weapon, DWORD equipped, float range_squared, DWORD now) {
+    if (equipped > 1) return FALSE;
+    if (range_squared > 11.0f * 11.0f && range_squared < 22.0f * 22.0f) return FALSE;
+    DWORD state = bot_word(weapon, 0x138);
+    if (state == 3 || state == 4) return FALSE;
+    const unsigned char *backup = bot_pointer(actor, 0x174 + 4 * (1 - equipped));
+    DWORD current = bot_weapon_kind(weapon), alternate = bot_weapon_kind(backup);
+    if (!alternate || !bot_word(backup, 0x144)) return FALSE;
+    /* The supported weapon IDs are ordered Rifle, Carbine, Autogun.
+     * Prefer the first at long range and the last up close. */
+    if (range_squared <= 11.0f * 11.0f ? alternate <= current : alternate >= current) return FALSE;
+    return bot_try_weapon_switch(bot, slot, actor, equipped, alternate, now);
 }
 
 static WORD bot_nav_add(const BotVector *point) {
@@ -279,12 +299,13 @@ static void bot_nav_flag_links(const void *world, const void *ignore) {
 static void bot_nav_build(BotMap map, const unsigned char *mission, const void *world, const void *ignore) {
     DWORD started = GetTickCount();
     const BotNavLayout *layout = &bot_nav_layouts[map];
+    int side = map == BOT_MAP_DIVIDED ? BOT_NAV_SIDE : BOT_NAV_STANDARD_SIDE;
     bot_nav_encounter_area = layout->encounter;
     bot_nav_count = 0;
     memset(bot_nav_grid, 0, sizeof(bot_nav_grid));
     const BotVector down = {0, -1, 0, 0};
-    for (int x = 0; x < BOT_NAV_SIDE; ++x) {
-        for (int z = 0; z < BOT_NAV_SIDE; ++z) {
+    for (int x = 0; x < side; ++x) {
+        for (int z = 0; z < side; ++z) {
             BotVector start = {layout->origin_x + layout->spacing * x, layout->ceiling,
                                layout->origin_z + layout->spacing * z, 1};
             unsigned accepted = 0;
@@ -300,11 +321,11 @@ static void bot_nav_build(BotMap map, const unsigned char *mission, const void *
     }
 
     static const int neighbors[][2] = {{0, 1}, {1, -1}, {1, 0}, {1, 1}};
-    for (int x = 0; x < BOT_NAV_SIDE; ++x) {
-        for (int z = 0; z < BOT_NAV_SIDE; ++z) {
+    for (int x = 0; x < side; ++x) {
+        for (int z = 0; z < side; ++z) {
             for (unsigned direction = 0; direction < sizeof(neighbors) / sizeof(*neighbors); ++direction) {
                 int next_x = x + neighbors[direction][0], next_z = z + neighbors[direction][1];
-                if (next_x >= BOT_NAV_SIDE || next_z < 0 || next_z >= BOT_NAV_SIDE) continue;
+                if (next_x >= side || next_z < 0 || next_z >= side) continue;
                 for (unsigned from_layer = 0; from_layer < BOT_NAV_LAYERS; ++from_layer) {
                     WORD from = bot_nav_grid[x][z][from_layer];
                     if (!from) break;
