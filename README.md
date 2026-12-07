@@ -1,2 +1,92 @@
 # FireWarriorBot
-MP bot for Warhammer 40000: Fire Warrior game
+
+FireWarriorBot adds offline bots to Deathmatch, Team Deathmatch, and
+Capture the Flag in the Steam version of Warhammer 40,000: Fire Warrior.
+It builds on the
+[Fire Warrior Multiplayer Restored v0.7 beta patch](https://www.moddb.com/games/warhammer-40000-fire-warrior/downloads/fire-warrior-multiplayer-restored),
+which restored multiplayer after GameSpy shut down. The patch loads through
+dxwrapper by Elisha Riedlinger.
+
+## Start an offline bot match
+
+1. Install the original multiplayer patch in a test copy of the Steam game.
+2. Download `fw_mp.asi` from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases)
+   or build it using the [build instructions](FireWarriorBot_0.7_beta/source/build.txt).
+   Copy it into that game folder, replacing the patch's `fw_mp.asi`.
+3. From the game folder, run this command in PowerShell to open the host lobby.
+
+   ```powershell
+   .\FireWarrior.exe -host -room FWBotTest -fwbot -mplog
+   ```
+
+Existing launch shortcuts using `-fwbot-test` still work.
+
+Deathmatch supports Divided, Assault, Intervention, and Redemption.
+Bots patrol from their first spawn on all four maps when they have no
+visible or recently seen opponent.
+Team Deathmatch and Capture the Flag support Prisoners, Oppression,
+Deception, and Ballistic. In Capture the Flag, bots pursue the enemy flag,
+carry it home, and try to return their own dropped flag. The game applies
+its usual flag and team scoring rules.
+
+When both flags are carried, a team with at least two available non-carrier
+bots sends one to escort its carrier. The others chase the opposing carrier.
+
+## Build and release
+
+Each push to `main` builds `fw_mp.asi` and makes it available in the
+workflow run's **Artifacts** section. Push a version tag such as
+`v0.7.0-beta.1` to publish the same file under **Releases**. Version tags
+with a suffix such as `-beta.1` are published as prereleases.
+
+## Bot controls
+
+| Where | Key | Action |
+| --- | --- | --- |
+| Host lobby | **F5** | Cycle through Easy, Normal, and Hard. The default is Normal. |
+| Host lobby | **F6** | Cycle the starting bot count from 0 to 7, then back to 0. The default is 2. |
+| During a round | **F8** | Add one bot, up to 7. This also works in a round that started with zero bots. |
+| During a round | **F9** | Remove the highest-numbered bot, even if it is waiting to respawn. |
+| During a round | **F7** | End the round and return to the lobby through the results screen. |
+
+The next round uses the bot count selected in the lobby. In team modes,
+odd-numbered bots join the opposing team and even-numbered bots join yours.
+Removing a bot preserves points already earned by either team. A bot added
+to a reused slot starts with zero individual points.
+
+## Tune bot difficulty
+
+Copy the supplied [`fw_bots.ini`](FireWarriorBot_0.7_beta/source/fw_bots.ini)
+next to `FireWarrior.exe`. Edit the `[Easy]`, `[Normal]`, or `[Hard]` section
+and select that profile with **F5** in the lobby. The game reads the file at
+the start of each match and uses the built-in default for any missing or
+invalid value.
+
+| Setting | Range | Effect |
+| --- | --- | --- |
+| `ReactionMs` | 0–5000 milliseconds | Delay after spotting an opponent before firing. |
+| `SpreadAt30` | 0–10 map units | Maximum sideways aim offset at 30 map units. Higher values make aim less accurate at range. |
+
+The supplied file starts with these values.
+
+```ini
+[Easy]
+ReactionMs=1100
+SpreadAt30=3.2
+
+[Normal]
+ReactionMs=350
+SpreadAt30=0.95
+
+[Hard]
+ReactionMs=0
+SpreadAt30=0
+```
+
+## Try linear mouse look
+
+In `Engine.INI` next to `FireWarrior.exe`, set `UseRawInputMouse=1` and
+`LinearMouseLook=1` under `[Settings]`, then restart the game. In offline
+bot matches, the same mouse movement produces the same turn angle across
+normal swipe speeds. The in-game mouse sensitivity still controls how far
+you turn. Set `LinearMouseLook=0` to restore the stock response.

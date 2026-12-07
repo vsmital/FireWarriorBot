@@ -1,0 +1,70 @@
+name: Build FireWarriorBot
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the 32-bit Windows plugin
+        working-directory: FireWarriorBot_0.7_beta/source
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --only-binary=:all: ziglang==0.13.0
+          mkdir -p "$RUNNER_TEMP/dist"
+          "$RUNNER_TEMP/zig/bin/python" -m ziglang cc -target x86-windows-gnu -O2 -s -shared \
+            -o "$RUNNER_TEMP/dist/fw_mp.asi" fw_mp.c
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: fw_mp
+          path: ${{ runner.temp }}/dist/fw_mp.asi
+          if-no-files-found: error
+
+  release:
+    if: ${{ github.ref_type == 'tag' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    concurrency: release-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download the built plugin
+        uses: actions/download-artifact@v4
+        with:
+          name: fw_mp
+          path: dist
+
+      - name: Publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if release=$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets --jq '.isDraft, (.assets[].name)'); then
+            if ! grep -Fxq 'fw_mp.asi' <<< "$release"; then
+              gh release upload "$GITHUB_REF_NAME" dist/fw_mp.asi
+            fi
+            if [[ "${release%%$'\n'*}" == true ]]; then
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+            fi
+          else
+            options=(--verify-tag --generate-notes)
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              options+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" dist/fw_mp.asi "${options[@]}"
+          fi

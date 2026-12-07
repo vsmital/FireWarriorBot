@@ -1,0 +1,493 @@
+Fire Warrior offline Deathmatch baseline
+
+Tested build
+
+Steam PC executable SHA-256
+C937773509A96EB372C4BA1A6BA6B69C031858F32641B011256ABA05B99D2B8A
+
+The seven examined patch locations match the expected bytes for Multiplayer
+Restored v0.7 beta. The original game and patch folders were used as the inputs
+for the isolated runtime copy. The copy has the supplied fw_mp.asi and
+dxwrapper loader with the patch's logging enabled.
+
+Solo launch
+
+Online > Start a game > Launch entered Divided Deathmatch with only the host
+in the ready room. The local player spawned with a weapon and the ten-minute
+match timer counted down. The patch log reported no Steam networking features
+and no incoming game traffic during the observed solo match.
+
+Actors and spawn points
+
+The live match had eight pre-created actors in the mission table at +0x9c.
+All eight had a cAIMultiPlayer controller at actor +0x16c. The motion model at
+actor +0x170 used cMotionModelLocalPlayer in slot 0 and
+cMotionModelRemotePlayer in slots 1 through 7. Controller byte +0x118 was 1
+for the local slot and 0 for each spare slot in this snapshot. This is a
+correlation in the solo match. Activation may require more than that byte.
+
+The networked mission method at 0x00450c00 allocates cMPSpawnPoint objects for
+descriptor records with type 0xbd. M_DM1.des contains twelve such records.
+M_DM2.des contains nine. The campaign comparison map L01_a.des contains none.
+
+Ghidra landmarks for this build
+
+0x00459110  Actor setup creates and links the controller and motion model.
+0x00451500  Multiplayer actor initialization calls actor setup for each slot.
+0x00469f80  The controller factory selects cAIMultiPlayer in modes 3 and 4
+            for the player controller type. It selects cAIPlayer otherwise.
+0x0048e0c0  In mode 4 the motion model factory selects the local or remote
+            player model. The live match confirms mode 4.
+0x0046b770  A cAIMultiPlayer virtual method distinguishes the current local
+            actor from others and checks controller byte +0x118 for the other
+            actors before proceeding in mode 4.
+0x00491270  Remote motion update, reached through the remote motion vtable.
+            It reads the associated actor's slot index and per-slot mission
+            data before running motion updates.
+
+Inspect-FireWarrior.ps1 reproduces the actor snapshot with a read-only handle
+to the test process. TraceFireWarrior.py runs in Ghidra Headless and accepts
+an output path followed by optional text markers or @address lookups. A
++address lookup can also disassemble and define a function in a scratch
+analysis. The original executable is read-only throughout these checks.
+
+Same-PC lobby setup
+
+The host uses the original isolated runtime directory and starts with
+  FireWarrior.exe -host -room FWBotLocal
+
+The second copy uses runtime-client, its own patch log, and the player name
+LocalClient. Its window is set to 1024 x 768 for this test. Use the local IP
+shown by the host in the following command
+  FireWarrior.exe -mpsecond -gameport 3659 -client <host-local-IP> -port 3659
+
+The patch rewrites the outbound destination to the host's actual port 3658
+and rewrites inbound replies to appear to come from port 3659. Passing 3658
+as the client's expected peer port led to repeated join errors. Passing 3659
+successfully brought both instances into the same Divided Deathmatch lobby.
+
+Two-player comparison
+
+After both players readied up and the host launched Divided, the host owned
+slot 0 and LocalClient owned slot 1. Each process used the local motion model
+for its own slot and the remote motion model for the other player's slot.
+Unused slots 2 through 7 retained the remote motion model in both processes.
+
+An initial in-match snapshot showed controller byte +0x118 at 0 in every slot.
+In a later snapshot it had changed to 1 in slots 0 and 1 on both processes. It
+stayed at 0 for unused slots. On the host, slot 1 kept the same controller and
+motion vtables it had in the solo match. Its byte +0x118 changed from 0 in the
+solo match to 1 in the two-player match. The per-slot session flags at +0x30
+were 03/00 for slots 0/1 on the host and 02/01 on the client. The host therefore
+observes the joined slot as active even when its session flag byte is zero.
+
+The cAIMultiPlayer vtable entry at +0xd0 (function 0x0046be30) sets byte +0x118
+and resets other controller state. That method and its existing callers are
+the starting point for tracing slot activation. The occupied remote slot
+retains the normal remote motion model, whose update interpolates movement
+state.
+
+Solo prototype
+
+The engine applies the spawn at 0x0045e7c0 and calls the controller activation
+method itself. The prototype calls the spawn routine on slot 1 using a valid
+Divided spawn point from the active map. It then supplies a short forward
+command, target position and velocity, and a fresh simulation-time deadline
+to the existing remote motion model. It runs once per process, with the
+development flag enabled and both game sockets bound to loopback.
+
+The first build spawned slot 1 and set controller byte +0x118 to 1, but the
+actor stayed at its spawn point. The revised build activated the native remote
+physics update and moved the actor roughly 3.0 map units horizontally, from
+(-98.77, -1.29, 63.65) to (-95.77, -1.29, 63.54). The read-only actor inspector
+independently confirmed the final position and activation flag while the solo
+match was running. The host retained the local motion model in slot 0.
+
+This verifies spawn and a scripted walk on Divided in the isolated test copy.
+
+Aiming and firing
+
+After the scripted walk the bot samples the player's position and updates
+its aim while the player is in range. It builds the same shot transform
+used by the engine's multiplayer weapon handler and invokes the equipped
+weapon's native firing method in the local process. The host still uses
+loopback sockets for the prototype. Collision and projectile handling are
+left to the game.
+
+In the Divided test, the bot used an Autogun (vtable 0x0067f5a4, native fire
+method 0x004a2b40). The logged shot targets followed the player as their
+position changed. The first firing log recorded 13 shots and a magazine decrease
+from 60 to 47 rounds. A separate read-only snapshot during the same match
+confirmed the magazine at 49 rounds and player health at 400.
+
+Visibility and local hit damage
+
+The bot now prefers visible map spawns and checks for cover before firing.
+If no suitable map spawn is visible, it can look for a clear patch of floor
+near the player. The test used the visible map spawn. With this change, the
+player saw red hit flashes, but health still remained at 400.
+
+The engine had been creating a damage event on impact and then expecting a
+network-owned attacker to forward it. The offline slot has no such client.
+The prototype now routes an event into the game's existing local damage
+handler only when slot 1 is the attacker and the host player is the victim.
+It uses the damage amount calculated by the game and sends no damage packet.
+
+In the retest the first confirmed hit dropped health from 400 to 390. Later
+hits dropped it to 348, 306, and eventually from 12 to 0. The independent
+actor snapshot confirmed zero health and an inactive controller for slot 0.
+The player also confirmed the death in-game.
+
+Player kills and bot respawn
+
+Host shots against the offline bot now use the same local damage route.
+The hit receiver and fatal-hit branch accept damage from the host for the
+prototype actor, so the existing Deathmatch event awards the point.
+
+The first live kill lowered the bot from 400 to zero health and gave the
+host one point. The remote controller remained active after death, which
+blocked the initial respawn check. The prototype now schedules respawn from
+zero health and uses the game's native spawn routine to restore the bot.
+
+In the follow-up Divided match the player killed the bot five times and
+the bot respawned three seconds after each kill. The read-only actor
+inspector recorded the bot at 400 health with a 60-round magazine after
+respawn. The bot resumed firing after the fifth respawn and killed the host.
+The inspector recorded a score of 5–1 and confirmed the host's health was
+zero. The initial spawn and all five respawns used clear floor near the host.
+
+Kill feed
+
+The bot's multiplayer session entry now supplies the name Bot to the native
+kill feed. The follow-up match logged three Player kills of Bot and one Bot
+kill of Player. All four events supplied weapon ID 0x6B, which the English
+kill feed maps to Autogun. The player confirmed that the game displayed Bot
+and Autogun. The earlier Shotgun label did not recur in this test.
+
+In-match scoreboard
+
+The native ranking pass originally filtered slots by network membership and
+the controller's roster eligibility. The prototype adds slot 1 to both
+checks inside that pass, so the existing scoreboard can render Bot with its
+native score. The read-only actor inspector recorded the host at rank 1 with
+four points and Bot at rank 2 with zero, including during Bot's respawn delay.
+The player confirmed that Bot appeared on the in-game roster.
+
+Pursuit and reloading
+
+For the first live run, a separate validation build started Bot with two
+rounds. Its Autogun fired from two rounds down to zero, entered the native
+reload state, returned to 60 rounds, and fired again. During the same match
+Bot followed sampled player positions, withheld fire behind cover, and
+resumed firing when it recovered a clear line. The player reported difficulty
+at tight corners and crates.
+
+The regular build checks wider clearance and tries a short sideways route if
+the bot stops making progress. In the follow-up match the bot started with
+60 rounds, pursued the player through several turns, logged two obstruction
+detours, and regained a firing line and fired again. This is local pursuit
+based on recent player positions and collision checks, with no full map route
+graph. Some positions still have no walkable segment in the recorded trail.
+The player confirmed that the bot followed much better in this build.
+
+Two-bot Deathmatch
+
+Bot 1 and Bot 2 occupy the next two slots. Each has separate target, trail,
+weapon, health, and respawn state. The offline hit route handles kills in
+both directions between the bots and leaves point awards to Deathmatch.
+
+The validation build started Bot 1 with three rounds and Bot 2 with four.
+Both exhausted their magazines and independently reloaded to 60 rounds.
+Bot 1 killed Bot 2, and later Bot 2 killed Bot 1. Both returned at full
+health after the respawn delay. The inspector recorded both bots on the
+scoreboard with one point each and the player with two points. The player
+also killed each bot in the same match and confirmed that the bots fired at
+each other. After the test, the regular build with full starting magazines
+was restored in the isolated runtime.
+
+Host lobby bot count
+
+The host lobby displays the selected count. F6 cycles through zero, one,
+and two bots. The match captures the selection once when it starts.
+During play, F7 requests the engine's normal Deathmatch completion, which
+shows the results and returns to the host lobby. The original Quit To Menu
+action closed the test process in the first manual run.
+
+A temporary validation build drove the native lobby launch and match
+completion in one process. It finished the two-bot match with scores of
+0/1/1, opened the one-bot match at 0/0/0, and activated only Bot 1. The
+next match opened at 0/0/0 with only the host active and ranked. The regular
+build has no automatic launch or match-ending sequence. In the regular lobby,
+two F6 presses changed the displayed selection from two to zero to one.
+
+Assault Deathmatch
+
+The bot build accepts both Divided (M_DM1) and Assault (M_DM2). The spawn
+selector reads the live spawn count and validates each map spawn record.
+Assault prefers a visible stock spawn, then clear floor near an opponent,
+and then a separated stock spawn if nearby placement is unavailable.
+
+The live Assault match reported nine stock spawn points and activated both
+bots. Bot 2 killed Bot 1, then Bot 1 killed Bot 2. Both respawned at full
+health at a stock map position. Bot 1 also killed the host. The scoreboard
+ranked Bot 1, Bot 2, and the host with scores of 2, 1, and 0 respectively.
+
+After F7, the same process switched from Assault to Divided with one bot.
+Only the selected bot entered the roster, and the player earned frags again
+in Divided. In the first Assault match, the player damaged both bots. The
+first two fatal hits coincided with shots fired by the other bot and the
+native kill feed credited those shots to the firing bots.
+
+In a one-bot Assault retest, the kill feed credited the player with the
+Autogun kill. The inspector recorded the player at one frag and Bot 1 at
+zero. The bot respawned at full health, and the player confirmed the score
+looked correct.
+
+Intervention and Redemption Deathmatch
+
+Intervention (M_DM3) and Redemption (M_DM4) each have nine free-for-all spawn
+records. The bot build uses the same visibility, spacing, and floor checks
+as Assault when picking spawn positions on both maps.
+
+On Intervention, the player killed both bots, the bots killed one another,
+and both bots respawned at full health. They followed recent target positions
+around cover and resumed firing after regaining a clear line. The inspector
+observed separate scores and roster ranks for all three participants.
+
+F7 returned to the lobby, and the same process launched Redemption with two
+bots. The inspector observed zero opening scores in every slot. Both bots
+moved while tracking targets and respawned at full health using stock map
+spawn points. The player killed both bots, and Bot 2 killed Bot 1 and the
+player. Both bots remained on the scoreboard and kept separate scores.
+
+Prisoners Team Deathmatch
+
+The stock Team Deathmatch map Prisoners is M_TDM1, with nine Red and nine
+Blue spawn records. Divided is a free-for-all map. The mod uses the host's
+team for Bot 2 and the opposing team for Bot 1, so a one-bot match still has
+an opponent. It mirrors the assigned teams in the game's session and score
+tables. The engine applies the configured team models and scores kills.
+
+In the normal-spawn playtest, the inspector found the player and Bot 2 on
+Red and Bot 1 on Blue. Bot 2 followed the player through several turns.
+The bots can lose contact when the teams are on different floors.
+
+A close-range validation build started the Red bot near the Blue bot once,
+leaving damage and score events to the game. Bot 2 earned one frag, Red's
+team total rose to one, and Bot 1 respawned at full health at a Blue marker.
+In the reverse check, the Red bot started at one health. Bot 1 earned one
+frag, Blue's team total rose to one, and Bot 2 respawned at full health at
+a Red marker. The standard test build uses team markers and full health
+for both bots from the start.
+
+Prisoners with seven bots
+
+The host lobby cycles through zero to seven bots with F6 and starts at two.
+Odd-numbered bots oppose the host and even-numbered bots join the host.
+Spawn selection checks occupied locations across all active participants.
+In the seven-bot Prisoners playtest, all seven activated at full health
+at distinct stock team markers. The live inspector confirmed four players
+on each side and a native ranking entry for every slot. The player killed
+Bot 7 with the Autogun, which added one point to Red. Bot 7 respawned at full
+health at a Blue marker.
+
+Prisoners corridor recovery
+
+The team detour search can turn back from a dead end and weighs recent
+detour positions so a bot is less likely to retrace the same short loop.
+In a seven-bot check with the host stationary, Bot 4 climbed from the lower
+corridor to the host's floor and resumed direct pursuit. Other bots still
+circulated in some areas without reaching their target.
+
+Prisoners ramp routes
+
+The east and west ramps now have collision-checked waypoint chains between
+the upper and middle floors and between the middle and bottom floors. Bots
+commit to a chain through its landing and use local detours to reach it.
+Two teammates approached and climbed the west upper ramp from stock spawns
+in a seven-bot match. Some bots still circled while approaching entrances.
+In separate entrance-start checks, bots walked all four ramps in both
+directions and reached the corresponding landings at full health.
+
+Prisoners wall and crate recovery
+
+The reported match showed repeated steering toward the same blocked spots.
+Team bots now remember failed directions near the obstacle for eight seconds
+and try a shorter step when the usual detour has no clear candidate.
+In an isolated replay, both bots moved clear of the two recorded starting
+positions. When one stalled again, it chose a different detour and moved.
+
+Prisoners ramp approach cancellation
+
+The reported teammate loop came from Bot 4 continuing toward the east upper
+ramp after its target returned to the bot's floor. An approach now ends if
+the target no longer needs it. A bot that has reached the first waypoint
+keeps crossing to the landing. The replay confirmed both behaviors with
+two bots receiving the same target-floor change.
+
+Following the host across floors
+
+The host now leaves a short route that friendly bots can follow even if they
+were tracking an enemy when the host moved. A bot uses collision-checked
+segments of that route when it cannot follow the host directly. It still
+uses the map ramp routes when it cannot reach any recent footsteps.
+In an isolated replay, a teammate used recorded waypoints to descend the
+west upper ramp at full health without selecting a separate ramp approach.
+
+Steep descent to the intermediate platform
+
+The reported route from the middle floor near (23, -6, 2) to the platform
+near (6, -17, 9) is steeper than the general detour limit. Verified host
+footsteps now allow steeper segments and sample the supporting floor more
+closely. In a replay of this descent, Bot 2 made a few local detours near
+the entrance, then reached (6.14, -16.66, 8.85) with full health.
+
+Prisoners independent roaming and pickups
+
+The match builds navigation links from the loaded map's collision and uses
+the measured ramp waypoints where the grid misses tight turns. Idle bots
+choose reachable stock pickups and roam between shared areas. Visible or
+recent opponents take priority, and teammates still follow a moving host.
+
+The stationary-host 4v4 check sampled 1,397 navigation points and found
+30 reachable, supported pickups. From stock spawns, both teams reached
+the lower floor, collected supplies, fought, scored, and respawned.
+Bot 5 also recovered from 64 to 364 health using pickups after a fight.
+In a separate supply check, Bot 6 collected a Pulse Carbine, equipped it
+when its Autogun ran dry, and scored two frags with it.
+
+Oppression Team Deathmatch
+
+The second stock Team Deathmatch map is Oppression (M_TDM2). It has nine
+spawn markers per team. Its navigation grid uses the map's own bounds;
+the Prisoners ramp waypoints apply only to Prisoners.
+
+In the stationary-host 4v4 check, Oppression sampled 530 navigation
+points and 11 reachable supported pickups. All seven bots spawned on
+their assigned teams. Both teams roamed across the map, collected
+Autogun ammunition, Pulse Carbines and health packs, and fought without
+the host moving. Red and Blue both scored, and killed bots respawned at
+their own team markers. The live roster ranked all eight participants.
+
+Autogun primary bursts
+
+The Autogun now fires up to five primary rounds per burst. The spacing
+uses the native primary interval, with the original 850 ms pause between
+bursts. Losing a target or losing line of sight ends the burst.
+In an Oppression replay, a five-round burst fired about 63 ms apart.
+A bot tested with a six-round magazine exhausted it and reloaded to 60
+through the native reload routine.
+
+Oppression ledge recovery
+
+Two Blue bots stopped at the raised lip near (22, -2, 4) and could no
+longer find a walkable segment to the navigation graph. Roaming bots can
+now try a short step down to a nearby graph point when the route planner
+cannot attach them. This checks body clearance and the supporting floor.
+In a replay of both recorded positions, the two bots stepped onto
+different landings and resumed their pickup routes at full health.
+
+Deception Team Deathmatch
+
+Deception (M_TDM3) has nine stock spawn markers per team on elevated
+platforms. The navigation layout samples those platforms and the lower
+pickup areas. In the stationary-host 4v4 check, the map yielded 530
+navigation points and 12 reachable supported pickups.
+
+All seven bots moved from their stock spawns. Bots collected Autogun
+ammo, Pulse Carbines and health packs, moved between elevations, and
+earned frags for both Red and Blue. Both teams respawned at stock team
+markers. The inspector reported all eight ranking entries and a score
+of Red 6, Blue 12 during the match. One logged obstruction cleared
+and that bot continued toward the center.
+
+Ballistic Team Deathmatch
+
+Ballistic (M_TDM4) is the fourth stock Team Deathmatch map. Its nine
+spawn markers per team and its pickup areas sit near elevation -76.
+The map uses its own sampling bounds.
+
+The stationary-host 4v4 check found 828 navigation points and 13
+reachable supported pickups. Both teams left their spawn areas, scored
+frags, and respawned at stock team markers. Bots collected Autogun
+ammo, a Pulse Carbine, and health packs during the match. One bot used
+the short step-down recovery to rejoin its route.
+
+Difficulty settings follow-up
+
+The Prisoners playtest reported that bots can land shots from far away.
+The Ballistic playtest also reported deaths within a couple of seconds
+at range. Compare long-range hit rates and time to first shot when
+adding difficulty settings.
+
+Bot difficulty
+
+F5 cycles Easy, Normal, and Hard in the host lobby. Normal is the default.
+The selection applies when the next match starts. Easy and Normal add a
+reaction delay and more aim spread as distance increases. Hard retains
+the previous aiming and reaction behavior.
+
+In a controlled Prisoners replay at 26 units, one bot fired 30 Autogun
+rounds per profile down the same sightline. Easy landed 3 hits and fired
+first after 704 ms. Normal landed 11 and fired first after 406 ms. Hard
+landed 30 and fired immediately. The replay restored target health
+after each hit to keep the target available for the full comparison.
+
+Difficulty configuration and respawns
+
+The test installation has fw_bots.ini next to FireWarrior.exe. The
+selected profile is read at match start. A replay loaded a 615 ms
+reaction and 1.35 units of aim spread at 30 units. An invalid reaction
+value fell back to 350 ms while the valid spread value still loaded.
+
+The Divided prototype had respawned bots on nearby clear floor. Bots now
+respawn at unoccupied stock markers chosen for separation and cover.
+The Divided replay measured respawns around 35 and 62 units away from the
+stationary host. One bot resumed the chase and the other started roaming.
+On Prisoners, the opposing bot respawned at a Blue marker roughly 58
+units from the host and resumed its pickup route. Team respawns favor
+markers that can connect back to the navigation graph.
+
+Combat strafing
+
+Bots occasionally step sideways while facing a visible opponent on the
+same level. Both directions are checked for body clearance and floor
+support. Bots skip the move if both sides are blocked.
+
+The Prisoners 4v4 run recorded firing during strafes, sideways movement
+in both directions, and normal kills and respawns. The Divided run recorded
+a 2.21-unit sideways move with no measurable elevation change. Geometry
+checks on Divided rejected walls and unsupported floor, chose the opposite
+side when it was clear, and declined to strafe when both sides were blocked.
+
+In-match bot management
+
+F8 joins the next bot slot and F9 removes the highest-numbered bot.
+Removal uses the controller state from the native leave handler at
+0x0046ae40, then refreshes the scoreboard with 0x004207a0. A reused slot
+starts with a fresh individual score.
+
+Isolated game runs on Divided and Prisoners started with zero bots,
+added the first bot, removed a living bot and a bot waiting to respawn,
+reused both slots, and reached the seven-bot limit. Removed slots dropped
+out of the roster, and waiting longer than the respawn delay did not
+reactivate a removed slot. On Prisoners, the two bots joined opposite
+teams and the seeded Red 3, Blue 5 totals survived removal and reuse.
+These runs called the match handlers directly. A separate keyboard playtest
+on Divided used F8 to add Bot 1 to a round with zero bots, F9 to remove it,
+and F8 to reuse the slot after the host died. The scoreboard showed Bot 1
+with zero frags after reuse. Pressing F9 again removed its scoreboard row.
+
+Mouse input follow-up
+
+The Steam developer's April 24 patch notes describe a partial improvement
+to the reported acceleration-like behavior. The isolated test copy already
+has UseRawInputMouse=1 in Engine.INI and uses the same fwfix.dll as the
+supplied Steam build. The player still reported uneven mouse response.
+Compare camera turn angle for equal-distance slow and fast sweeps on the
+raw and legacy input paths in the isolated copy. If the response varies
+with sweep speed, trace the mouse counts through the game's camera update
+before choosing a fix.
+
+Developer patch notes
+https://steamcommunity.com/app/4280930/discussions/0/806849453058177671/?l=schinese

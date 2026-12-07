@@ -1,0 +1,22 @@
+# Track only the mod source, default settings, and investigation notes.
+/*
+!/.gitignore
+!/.github/
+/.github/*
+!/.github/workflows/
+
+!/FireWarriorBot_0.7_beta/
+/FireWarriorBot_0.7_beta/*
+!/FireWarriorBot_0.7_beta/README.txt
+!/FireWarriorBot_0.7_beta/source/
+/FireWarriorBot_0.7_beta/source/*
+!/FireWarriorBot_0.7_beta/source/*.c
+!/FireWarriorBot_0.7_beta/source/*.inc
+!/FireWarriorBot_0.7_beta/source/build.txt
+!/FireWarriorBot_0.7_beta/source/fw_bots.ini
+
+!/investigation/
+/investigation/*
+!/investigation/Baseline.txt
+!/investigation/Inspect-FireWarrior.ps1
+!/investigation/TraceFireWarrior.py

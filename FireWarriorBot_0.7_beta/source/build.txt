@@ -1,0 +1,69 @@
+Build (any OS, needs Python):
+  python -m pip install ziglang==0.13.0
+  python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp.asi fw_mp.c
+
+Offline bots
+  Build the plugin and copy it into the isolated Steam test installation.
+  Start from that directory with:
+    FireWarrior.exe -host -room FWBotTest -fwbot -mplog
+  Existing launch shortcuts can still use -fwbot-test.
+  In the host lobby, press F6 to cycle through 0 to 7 bots. The default is 2.
+  Press F5 in the lobby to cycle Easy, Normal, and Hard. The default is
+  Normal. The selected difficulty applies to the next match. Easy and
+  Normal give bots a reaction delay and spread their aim more at range.
+  Copy the provided fw_bots.ini next to FireWarrior.exe, then edit it
+  to tune the Easy, Normal, and
+  Hard profiles. ReactionMs accepts 0 to 5000. SpreadAt30 accepts 0 to 10
+  map units of sideways aim offset at 30 units. The game reads the selected
+  profile at match start and uses its default for missing or invalid values.
+  Select Divided, Assault, Intervention, or Redemption for Deathmatch.
+  For Team Deathmatch or Capture the Flag, select Prisoners, Oppression,
+  Deception, or Ballistic. In Capture the Flag, bots can take and capture
+  flags and return their team's dropped flag. The game handles flag scoring.
+  Odd-numbered bots join the opposing team, and even-numbered bots join
+  your team. Seven bots fill a 4v4 match.
+  Press F7 during play to finish through the results screen and return to
+  the lobby.
+  Press F8 during play to add a bot, or F9 to remove the highest-numbered
+  bot, including one waiting to respawn. You can add bots to a round that
+  started with zero. A reused slot starts with zero individual points and
+  keeps its usual team assignment. Points already earned by either team stay
+  on the board. The next match starts with the bot count selected in the lobby.
+  Bots occupy slots 1 through 7 in order when enabled. Each selects a target
+  from the living opponents, favoring closer opponents and clear lines of sight.
+  They follow recent target positions around cover, try short detours around
+  obstructions, and reload independently when their magazines run empty.
+  When carrying two supported loaded weapons, bots favor the Autogun up
+  close and the Pulse Rifle at range, with the Pulse Carbine in between.
+  At middle distances, bots keep their current weapon.
+  At close to medium range, bots occasionally strafe while facing a visible
+  opponent. They check clearance and floor support along the route before
+  stepping sideways.
+  Participants deal damage through the game's local damage handler.
+  Each kill awards one Deathmatch point. A killed bot respawns after three
+  seconds at a clear stock marker, with full health and a fresh magazine.
+  Respawn selection favors distance and cover from opponents.
+  All bots have their own scoreboard rows and
+  appear by name in the kill feed. The log records target changes, reloads,
+  health changes, and respawns.
+  Offline matches also append sustained movement stalls to fw_bot_stalls.log
+  next to FireWarrior.exe. A bot that tries to move but stays within about
+  one map unit for three seconds records its map, position, current route step
+  and any active goal. The log also records when the bot moves clear.
+  In Team Deathmatch, bots respawn only at their team's map markers and kills
+  use the game's team scoring rules. Friendly bots follow you when they have
+  no visible enemy. They can retrace your recent route when they can reach
+  it. When pursuing a player on another floor, bots can follow
+  Prisoners' east and west ramps in either direction. They still use local
+  detours to reach the ramp entrances.
+  On all supported Deathmatch and team maps, bots can roam from their first
+  spawn. Visible opponents, recently seen opponents, and moving teammates
+  take priority over roaming. Team Deathmatch bots also seek health when
+  injured and collect supported weapons or ammo using the game's pickup rules.
+  Divided uses closer navigation samples to connect the outer patrol areas.
+  The shared navigation planner can skip consecutive waypoints when the
+  direct route has clearance and floor support. Flag runs can span the
+  whole map and replan as bots complete each leg.
+  Prisoners CTF routes avoid the narrow collision lip below the red flag.
+  On Oppression, bots route around the raised trim along the central
+  corridors and step down to the adjacent floor if they get onto it.
