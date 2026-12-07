@@ -10,9 +10,10 @@ dxwrapper by Elisha Riedlinger.
 ## Start an offline bot match
 
 1. Install the original multiplayer patch in a test copy of the Steam game.
-2. Download `fw_mp.asi` from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases)
+2. Download `fw_mp_bots.asi` from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases)
    or build it using the [build instructions](FireWarriorBot_0.7_beta/source/build.txt).
-   Copy it into that game folder, replacing the patch's `fw_mp.asi`.
+   Copy it into that game folder as `fw_mp.asi` to replace the original
+   multiplayer plugin.
 3. From the game folder, run this command in PowerShell to open the host lobby.
 
    ```powershell
@@ -34,7 +35,7 @@ bots sends one to escort its carrier. The others chase the opposing carrier.
 
 ## Build and release
 
-Each push to `main` builds `fw_mp.asi` and makes it available in the
+Each push to `main` builds `fw_mp_bots.asi` and makes it available in the
 workflow run's **Artifacts** section. Push a version tag such as
 `v0.7.0-beta.1` to publish the same file under **Releases**. Version tags
 with a suffix such as `-beta.1` are published as prereleases.
