@@ -1,9 +1,10 @@
 Build (any OS, needs Python):
   python -m pip install ziglang==0.13.0
-  python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp.asi fw_mp.c
+  python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp_bots.asi fw_mp.c
 
 Offline bots
-  Build the plugin and copy it into the isolated Steam test installation.
+  Copy fw_mp_bots.asi into the isolated Steam test installation as
+  fw_mp.asi, replacing the original multiplayer plugin.
   Start from that directory with:
     FireWarrior.exe -host -room FWBotTest -fwbot -mplog
   Existing launch shortcuts can still use -fwbot-test.
