@@ -9,11 +9,16 @@ dxwrapper by Elisha Riedlinger.
 
 ## Start an offline bot match
 
+Bot matches run locally in a regular Fire Warrior game instance.
+Dedicated servers and remote players are unsupported in bot mode.
+
 1. Install the original multiplayer patch in a test copy of the Steam game.
 2. Download `fw_mp_bots.asi` from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases)
    or build it using the [build instructions](FireWarriorBot_0.7_beta/source/build.txt).
    Copy it into that game folder as `fw_mp.asi` to replace the original
    multiplayer plugin.
+   Before launching, make sure the `fw_mp.asi` next to `FireWarrior.exe`
+   is the bot plugin you just copied.
 3. From the game folder, run this command in PowerShell to open the host lobby.
 
    ```powershell
