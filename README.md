@@ -25,6 +25,9 @@ Dedicated servers and remote players are unsupported in bot mode.
    .\FireWarrior.exe -host -room FWBotTest -fwbot -mplog
    ```
 
+   The host lobby can take a moment to show **Launch**. Wait for it to
+   appear, then select it to start the match.
+
 Existing launch shortcuts using `-fwbot-test` still work.
 
 Deathmatch supports Divided, Assault, Intervention, and Redemption.
