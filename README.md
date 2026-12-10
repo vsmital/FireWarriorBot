@@ -11,7 +11,7 @@ dxwrapper by Elisha Riedlinger.
 
 1. Install the original multiplayer patch in a test copy of the Steam game.
 2. Download `fw_mp_bots.asi` from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases)
-   or build it using the [build instructions](FireWarriorBot_0.7_beta/source/build.txt).
+   or build it using the [build instructions](FireWarriorBot/source/build.txt).
    Copy it into that game folder as `fw_mp.asi` to replace the original
    multiplayer plugin.
 3. From the game folder, run this command in PowerShell to open the host lobby.
@@ -57,7 +57,7 @@ to a reused slot starts with zero individual points.
 
 ## Tune bot difficulty
 
-Copy the supplied [`fw_bots.ini`](FireWarriorBot_0.7_beta/source/fw_bots.ini)
+Copy the supplied [`fw_bots.ini`](FireWarriorBot/source/fw_bots.ini)
 next to `FireWarrior.exe`. Edit the `[Easy]`, `[Normal]`, or `[Hard]` section
 and select that profile with **F5** in the lobby. The game reads the file at
 the start of each match and uses the built-in default for any missing or
