@@ -37,9 +37,8 @@ Offline bots
   When carrying two supported loaded weapons, bots favor the Autogun up
   close and the Pulse Rifle at range, with the Pulse Carbine in between.
   At middle distances, bots keep their current weapon.
-  At close to medium range, bots occasionally strafe while facing a visible
-  opponent. They check clearance and floor support along the route before
-  stepping sideways.
+  At close to medium range, bots strafe and fire while facing visible
+  opponents. They check clearance and floor support before stepping sideways.
   Participants deal damage through the game's local damage handler.
   Each kill awards one Deathmatch point. A killed bot respawns after three
   seconds at a clear stock marker, with full health and a fresh magazine.
@@ -62,6 +61,7 @@ Offline bots
   take priority over roaming. Team Deathmatch bots also seek health when
   injured and collect supported weapons or ammo using the game's pickup rules.
   Divided uses closer navigation samples to connect the outer patrol areas.
+  On Divided, new bots start at stock markers chosen for separation from the host.
   The shared navigation planner can skip consecutive waypoints when the
   direct route has clearance and floor support. Flag runs can span the
   whole map and replan as bots complete each leg.

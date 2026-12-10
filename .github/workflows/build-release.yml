@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the 32-bit Windows plugin
-        working-directory: FireWarriorBot_0.7_beta/source
+        working-directory: FireWarriorBot/source
         run: |
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/python" -m pip install --only-binary=:all: ziglang==0.13.0
