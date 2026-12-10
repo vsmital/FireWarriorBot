@@ -910,34 +910,39 @@ static BOOL bot_strafe_path(const void *world, const void *ignore, const BotVect
 }
 
 static BOOL bot_plan_strafe(Bot *bot, unsigned slot, const void *world, const void *ignore,
-                            const BotVector *position, const BotVector *enemy, DWORD now) {
+                            const BotVector *position, const BotVector *enemy, DWORD now, BOOL start) {
     float range = bot_ground_distance(position, enemy);
-    if (range < 3.5f || range > 14.0f || fabsf(enemy->y - position->y) > 1.15f) {
+    if (range < 2.0f || range > 22.0f || fabsf(enemy->y - position->y) > 1.15f) {
         bot->strafe_started = 0;
         return FALSE;
     }
     if (bot->strafe_started) {
-        if (now - bot->strafe_started < 750 &&
+        if (now - bot->strafe_started < 900 &&
             bot_strafe_path(world, ignore, position, &bot->goal)) return TRUE;
         bot->strafe_started = 0;
         return FALSE;
     }
-    if (now - bot->started < 1800 + 200 * slot ||
-        (bot->next_strafe && (LONG)(now - bot->next_strafe) < 0)) return FALSE;
+    if (!start || (bot->next_strafe && (LONG)(now - bot->next_strafe) < 0)) return FALSE;
 
-    bot->next_strafe = now + 1900 + (now + 317 * slot) % 1200;
+    bot->next_strafe = now + 600 + (now + 317 * slot) % 450;
     float side = ((now >> 4) + slot) % 2 ? 1.0f : -1.0f;
     for (unsigned attempt = 0; attempt < 2; ++attempt, side = -side) {
         float side_x = (enemy->z - position->z) * side / range;
         float side_z = (position->x - enemy->x) * side / range;
         BotVector goal = *position;
-        goal.x += 1.8f * side_x;
-        goal.z += 1.8f * side_z;
+        goal.x += 2.8f * side_x;
+        goal.z += 2.8f * side_z;
         /* Reserve enough floor beyond the goal for the bot to come to a stop. */
         BotVector clearance = goal;
         clearance.x += 0.45f * side_x;
         clearance.z += 0.45f * side_z;
-        if (!bot_strafe_path(world, ignore, position, &clearance)) continue;
+        if (!bot_strafe_path(world, ignore, position, &clearance)) {
+            goal.x -= 1.5f * side_x;
+            goal.z -= 1.5f * side_z;
+            clearance.x -= 1.5f * side_x;
+            clearance.z -= 1.5f * side_z;
+            if (!bot_strafe_path(world, ignore, position, &clearance)) continue;
+        }
         bot->goal = goal;
         bot->has_goal = TRUE;
         bot->following_trail = FALSE;
@@ -1098,7 +1103,7 @@ static const BotVector *bot_spawn_marker(const unsigned char *point, DWORD team)
     return (const BotVector *)(record + 0x10);
 }
 
-static const BotVector *bot_choose_respawn(const unsigned char *mission, BotMap map, unsigned slot, DWORD team) {
+static const BotVector *bot_choose_separated_spawn(const unsigned char *mission, BotMap map, unsigned slot, DWORD team) {
     const unsigned char *const *points = (const unsigned char *const *)bot_pointer(mission, 0xc8);
     const void *world = bot_pointer(mission, 0x14);
     DWORD count = bot_word(mission, 0x90);
@@ -1110,7 +1115,7 @@ static const BotVector *bot_choose_respawn(const unsigned char *mission, BotMap 
         const BotVector *position = bot_spawn_marker(points[i], team);
         if (!position || bot_spawn_occupied(position, slot)) continue;
         const BotVector chest = {position->x, position->y + 1.15f, position->z, 1};
-        float distance = HUGE_VALF;
+        float distance = HUGE_VALF, host_distance = HUGE_VALF;
         BOOL exposed = FALSE;
         for (unsigned other = 0; other <= bot_match_count; ++other) {
             const unsigned char *actor = bot_participants[other];
@@ -1119,6 +1124,7 @@ static const BotVector *bot_choose_respawn(const unsigned char *mission, BotMap 
             if (!opponent) continue;
             float range = hypotf(bot_ground_distance(position, opponent), position->y - opponent->y);
             distance = fminf(distance, range);
+            if (!other) host_distance = range;
             if (!exposed && range < 35.0f) {
                 BotVector eyes = {opponent->x, opponent->y + 1.15f, opponent->z, 1};
                 exposed = bot_visible(world, &eyes, &chest, actor + 4, NULL);
@@ -1130,7 +1136,13 @@ static const BotVector *bot_choose_respawn(const unsigned char *mission, BotMap 
                            fminf(distance, 26.0f) - fmaxf(0.0f, distance - 32.0f) * 0.5f;
         float score = separation - (exposed ? (bot_team_match ? 16.0f : 8.0f) : 0.0f) -
                       (position == bots[slot].last_respawn ? 6.0f : 0.0f);
-        if (map != BOT_MAP_DIVIDED && bot_nav_count &&
+        BOOL divided_start = map == BOT_MAP_DIVIDED && !bots[slot].died;
+        if (divided_start) {
+            /* Leave the host room clear when the round starts or a bot joins. */
+            score += 0.5f * fminf(host_distance, 48.0f);
+            if (host_distance < 16.0f) score -= 70.0f;
+        }
+        if ((map != BOT_MAP_DIVIDED || divided_start) && bot_nav_count &&
             !bot_nav_nearest(world, NULL, position, bot_nav_count))
             score -= 80.0f; /* Prefer a marker from which the bot can rejoin play. */
         if (score <= best_score) continue;
@@ -1284,6 +1296,9 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     const BotDifficultyProfile *difficulty = &bot_match_profile;
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;
+    if (!moving && !bot->roaming && !bot->autogun_rounds && !bot->strafe_started &&
+        bot_plan_strafe(bot, slot, world, actor + 4, position, player, now, TRUE)) return;
+    if (bot->strafe_started && now - bot->strafe_started < 100) return;
     bot->last_shot = now;
     if (!moving) {
         *(float *)(motion + 0x59c) = atan2f(dx, dz);
@@ -1406,14 +1421,13 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         const BotVector *spawn = NULL;
         DWORD team = bot_team_match ? bot_teams[slot] : (DWORD)-1;
         BOOL nearby = FALSE;
-        if (bot->died || (!bot_team_match && map != BOT_MAP_DIVIDED && bot_nav_count)) {
-            spawn = bot_choose_respawn(mission, map, slot, team);
+        if (bot->died || (!bot_team_match && bot_nav_count)) {
+            spawn = bot_choose_separated_spawn(mission, map, slot, team);
         }
         if (!bot->died && !spawn) {
             if (map != BOT_MAP_DIVIDED) spawn = bot_choose_spawn(mission, position, anchor + 4, slot, team, TRUE);
-            nearby = !bot_team_match && !spawn && bot_choose_nearby_floor(world, position, anchor + 4, slot, &spawn_position);
-            if (!nearby && !spawn && map == BOT_MAP_DIVIDED)
-                spawn = bot_choose_spawn(mission, position, anchor + 4, slot, team, TRUE);
+            nearby = !bot_team_match && map != BOT_MAP_DIVIDED && !spawn &&
+                     bot_choose_nearby_floor(world, position, anchor + 4, slot, &spawn_position);
             if (!nearby && !spawn) spawn = bot_choose_spawn(mission, position, anchor + 4, slot, team, FALSE);
         }
         if (!nearby) {
@@ -1518,7 +1532,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
             }
             if (!waypoint && map == BOT_MAP_TEAM_PRISONERS) waypoint = bot_ramp_goal(bot, slot, position, point);
             if (waypoint) bot->strafe_started = 0;
-            if (waypoint || !sees_enemy || !bot_plan_strafe(bot, slot, world, actor + 4, position, point, now))
+            if (waypoint || !sees_enemy || !bot_plan_strafe(bot, slot, world, actor + 4, position, point, now, FALSE))
                 bot_plan_pursuit(bot, slot, world, actor + 4, position,
                                  waypoint ? waypoint : point, visible, waypoint != NULL, now);
         }
@@ -1536,21 +1550,22 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     bot_check_stall(bot, slot, position, now, moving || (bot->roaming && !bot->has_goal && !waiting_at_flag));
     float forward = 0.0f, sideways = 0.0f;
     if (moving) {
+        float speed = bot->strafe_started ? 0.65f : 1.0f;
         float dx = (bot->goal.x - position->x) / distance;
         float dz = (bot->goal.z - position->z) / distance;
         float lookahead = fminf(distance, 0.42f);
         target->x += lookahead * dx;
         target->z += lookahead * dz;
         target->y += (bot->goal.y - position->y) * lookahead / distance;
-        *target_velocity = (BotVector){2.8f * dx, 0.0f, 2.8f * dz, 0.0f};
-        forward = 0.55f;
+        *target_velocity = (BotVector){2.8f * speed * dx, 0.0f, 2.8f * speed * dz, 0.0f};
+        forward = 0.55f * speed;
         float yaw = atan2f(dx, dz), pitch = 0.0f;
         if (bot->strafe_started && enemy_position) {
             float ex = enemy_position->x - position->x, ez = enemy_position->z - position->z;
             yaw = atan2f(ex, ez);
             pitch = -atan2f(enemy_position->y - position->y, hypotf(ex, ez));
-            forward = 0.55f * (dx * sinf(yaw) + dz * cosf(yaw));
-            sideways = 0.55f * (dx * cosf(yaw) - dz * sinf(yaw));
+            forward = 0.55f * speed * (dx * sinf(yaw) + dz * cosf(yaw));
+            sideways = 0.55f * speed * (dx * cosf(yaw) - dz * sinf(yaw));
         }
         *(float *)(motion + 0x59c) = yaw;
         *(float *)(motion + 0x5a0) = pitch;
