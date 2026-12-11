@@ -18,6 +18,8 @@ Offline bots
   map units of sideways aim offset at 30 units. The game reads the selected
   profile at match start and uses its default for missing or invalid values.
   Select Divided, Assault, Intervention, or Redemption for Deathmatch.
+  Deathmatch bots use a mix of stock multiplayer characters, with each bot
+  slot keeping the same character across respawns.
   For Team Deathmatch or Capture the Flag, select Prisoners, Oppression,
   Deception, or Ballistic. In Capture the Flag, bots can take and capture
   flags and return their team's dropped flag. The game handles flag scoring.

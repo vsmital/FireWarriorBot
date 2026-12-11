@@ -1441,8 +1441,12 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         logf_("bot %u: %s at %.2f %.2f %.2f (%s)", slot, bot->died ? "respawning" : "spawning",
               spawn_position.x, spawn_position.y, spawn_position.z,
               bot_team_match ? (team == 0 ? "Red spawn" : "Blue spawn") : (nearby ? "clear floor" : "map spawn"));
-        /* In a team mode the native spawn routine chooses the model for the assigned team. */
-        bot_spawn_actor(actor, bot_word(host, 0x140), &spawn_position, &rotation);
+        /* Stock Deathmatch models: Tau, Guardsman, Storm Trooper, Space Marine,
+         * Chaos Marine, then alternate Tau and Guardsman appearances. */
+        static const DWORD deathmatch_characters[BOT_COUNT] = {1, 4, 6, 9, 8, 2, 5};
+        /* In team modes the engine selects the assigned team's model. */
+        DWORD character = bot_team_match ? bot_word(host, 0x140) : deathmatch_characters[slot - 1];
+        bot_spawn_actor(actor, character, &spawn_position, &rotation);
         *bot = (Bot){.started = now, .last_update = now, .last_plan = now, .target_slot = slot,
                      .last_respawn = spawn,
                      .last_health = bot_word(actor, 0x1a8)};
