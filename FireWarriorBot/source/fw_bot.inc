@@ -565,10 +565,50 @@ static BOOL bot_on_oppression_ledge(const BotVector *point) {
            fabsf(point->z) < 22.0f && point->y > -2.85f && point->y < -1.7f;
 }
 
+/* Intervention's low obstruction clears the side rays at waist height, but
+ * the actor catches on it before reaching the edge visible to a low ray. */
+static const float intervention_min_x = 3.25f, intervention_max_x = 7.8f;
+static const float intervention_min_z = -0.85f, intervention_max_z = 2.3f;
+
+static BOOL bot_on_intervention_lower_floor(const BotVector *point) {
+    return fabsf(point->y + 4.03f) <= 0.55f;
+}
+
+static BOOL bot_in_intervention_obstruction(const BotVector *point) {
+    return bot_on_intervention_lower_floor(point) &&
+           point->x >= intervention_min_x && point->x <= intervention_max_x &&
+           point->z >= intervention_min_z && point->z <= intervention_max_z;
+}
+
+static BOOL bot_crosses_intervention_obstruction(const BotVector *from, const BotVector *to) {
+    if (strcmp(bot_match_map, "M_DM3") || !bot_on_intervention_lower_floor(from) ||
+        !bot_on_intervention_lower_floor(to)) return FALSE;
+    /* A bot already in the strip can back away from the obstruction. */
+    if (bot_in_intervention_obstruction(from) &&
+        ((from->z >= 1.15f && to->z > intervention_max_z) ||
+         (from->z <= 0.0f && to->z < intervention_min_z))) return FALSE;
+
+    if (fmaxf(from->z, to->z) < intervention_min_z ||
+        fminf(from->z, to->z) > intervention_max_z) return FALSE;
+    float enter = 0.0f, leave = 1.0f;
+    float dz = to->z - from->z;
+    if (dz != 0.0f) {
+        float at_min = (intervention_min_z - from->z) / dz;
+        float at_max = (intervention_max_z - from->z) / dz;
+        enter = fmaxf(0.0f, fminf(at_min, at_max));
+        leave = fminf(1.0f, fmaxf(at_min, at_max));
+    }
+    float dx = to->x - from->x;
+    float enter_x = from->x + enter * dx, leave_x = from->x + leave * dx;
+    return fmaxf(enter_x, leave_x) >= intervention_min_x &&
+           fminf(enter_x, leave_x) <= intervention_max_x;
+}
+
 static BOOL bot_unsafe_nav_floor(const BotVector *point) {
     /* Prisoners has a thin collision lip above the lower spiral under the
      * red flag. Keep the lower floor and the adjacent walkway in the graph. */
     return bot_on_oppression_ledge(point) ||
+           (!strcmp(bot_match_map, "M_DM3") && bot_in_intervention_obstruction(point)) ||
            (bot_ctf_match && !strcmp(bot_match_map, "M_CTF1") &&
             point->x >= 17.0f && point->x <= 27.5f && point->z >= 3.25f && point->z <= 8.25f &&
             point->y > -5.94f && point->y < -5.75f);
@@ -582,6 +622,7 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float rise = to->y - from->y;
     float max_rise = host_route ? fminf(5.0f, distance * 0.72f) : fminf(2.0f, distance * 0.4f);
     if (distance < 0.65f || distance > 12.0f || fabsf(rise) > max_rise) return FALSE;
+    if (bot_crosses_intervention_obstruction(from, to)) return FALSE;
     float dx = (to->x - from->x) / distance;
     float dz = (to->z - from->z) / distance;
     float length = hypotf(distance, rise);
