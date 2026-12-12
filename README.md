@@ -45,13 +45,12 @@ bots sends one to escort its carrier. The others chase the opposing carrier.
 
 ## Build and release
 
-Each push to `main` builds `FireWarriorBot.zip` and the standalone
-`fw_mp_bots.asi` in the workflow run's **Artifacts** section. Push a
-version tag such as `v0.7.0-beta.1` to publish both files under
-**Releases**. Version tags with a suffix such as `-beta.1` are published
-as prereleases. When updating an existing installation with the
-standalone plugin, copy it next to `FireWarrior.exe` as `fw_mp.asi`.
-See the [build instructions](FireWarriorBot/source/build.txt) to build the plugin locally.
+Each push to `main` builds `FireWarriorBot.zip` and `fw_mp_bots.asi`
+in the workflow run's **Artifacts** section. Push a version tag such as
+`v0.5.1-beta.1` to publish the install ZIP under **Releases**. Version
+tags with a suffix such as `-beta.1` are published as prereleases.
+See the [build instructions](FireWarriorBot/source/build.txt) to build
+and test the standalone plugin locally.
 
 ## Bot controls
 

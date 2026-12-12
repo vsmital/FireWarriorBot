@@ -65,13 +65,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          assets=(dist/FireWarriorBot.zip dist/fw_mp_bots.asi)
+          asset=dist/FireWarriorBot.zip
           if release=$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets --jq '.isDraft, (.assets[].name)'); then
-            for asset in "${assets[@]}"; do
-              if ! grep -Fxq "${asset##*/}" <<< "$release"; then
-                gh release upload "$GITHUB_REF_NAME" "$asset"
-              fi
-            done
+            if ! grep -Fxq "${asset##*/}" <<< "$release"; then
+              gh release upload "$GITHUB_REF_NAME" "$asset"
+            fi
             if [[ "${release%%$'\n'*}" == true ]]; then
               gh release edit "$GITHUB_REF_NAME" --draft=false
             fi
@@ -80,5 +78,5 @@ jobs:
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then
               options+=(--prerelease)
             fi
-            gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${options[@]}"
+            gh release create "$GITHUB_REF_NAME" "$asset" "${options[@]}"
           fi
