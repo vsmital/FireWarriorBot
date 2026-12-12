@@ -10,6 +10,7 @@ typedef void (__attribute__((thiscall)) *LobbyDraw)(void *);
 typedef void (__cdecl *DrawTextLine)(DWORD, const wchar_t *, const SHORT *, int, DWORD, int, int, int);
 typedef void (__attribute__((thiscall)) *WeaponFire)(void *, const BotShotTransform *, DWORD);
 typedef void (__attribute__((thiscall)) *WeaponReload)(void *);
+typedef void (__stdcall *GrenadeLaunch)(void *, const BotShotTransform *);
 typedef void (__attribute__((thiscall)) *KillFeed)(void *, const wchar_t *, const wchar_t *, const DWORD *, int);
 typedef unsigned char (__attribute__((thiscall)) *RosterEligible)(void *);
 
@@ -100,15 +101,15 @@ typedef struct {
     unsigned detour_next, detour_count;
     unsigned blocked_next;
     unsigned host_route_step, host_route_goal_step;
-    unsigned autogun_rounds;
+    unsigned burst_rounds;
     unsigned ramp;
     int ramp_step, ramp_direction;
     DWORD started, last_update, last_shot, last_plan, died, reload_started, last_switch;
     DWORD detour_started, progress_checked, last_health, last_weapon_vtable;
     DWORD last_enemy_seen;
     DWORD strafe_started, next_strafe;
-    DWORD clear_since, aim_random;
-    BotVector enemy_position;
+    DWORD clear_since, aim_random, last_grenade, last_jump;
+    BotVector enemy_position, jump_landing;
     const BotVector *last_respawn;
     BOOL has_goal, following_trail, spawn_failed, shot_blocked, ramp_entered;
     BOOL following_host_route, roaming;
@@ -488,6 +489,7 @@ static float bot_ground_distance(const BotVector *a, const BotVector *b) {
 
 static void bot_log_stall(const Bot *bot, unsigned slot, const BotVector *position,
                           DWORD now, const char *event) {
+    if (!bot_stall_log_path[0]) return;
     FILE *log = fopen(bot_stall_log_path, "a");
     if (!log) {
         logf_("bot %u: could not append to fw_bot_stalls.log", slot);
@@ -511,7 +513,6 @@ static void bot_log_stall(const Bot *bot, unsigned slot, const BotVector *positi
 }
 
 static void bot_check_stall(Bot *bot, unsigned slot, const BotVector *position, DWORD now, BOOL wants_move) {
-    if (!bot_stall_log_path[0]) return;
     BotStall *stall = &bot->stall;
     /* A brief pause to choose a new route still belongs to the same attempt. */
     if (stall->started && now - stall->last_intent > 750) *stall = (BotStall){0};
@@ -565,10 +566,50 @@ static BOOL bot_on_oppression_ledge(const BotVector *point) {
            fabsf(point->z) < 22.0f && point->y > -2.85f && point->y < -1.7f;
 }
 
+/* Intervention's low obstruction clears the side rays at waist height, but
+ * the actor catches on it before reaching the edge visible to a low ray. */
+static const float intervention_min_x = 3.25f, intervention_max_x = 7.8f;
+static const float intervention_min_z = -0.85f, intervention_max_z = 2.3f;
+
+static BOOL bot_on_intervention_lower_floor(const BotVector *point) {
+    return fabsf(point->y + 4.03f) <= 0.55f;
+}
+
+static BOOL bot_in_intervention_obstruction(const BotVector *point) {
+    return bot_on_intervention_lower_floor(point) &&
+           point->x >= intervention_min_x && point->x <= intervention_max_x &&
+           point->z >= intervention_min_z && point->z <= intervention_max_z;
+}
+
+static BOOL bot_crosses_intervention_obstruction(const BotVector *from, const BotVector *to) {
+    if (strcmp(bot_match_map, "M_DM3") || !bot_on_intervention_lower_floor(from) ||
+        !bot_on_intervention_lower_floor(to)) return FALSE;
+    /* A bot already in the strip can back away from the obstruction. */
+    if (bot_in_intervention_obstruction(from) &&
+        ((from->z >= 1.15f && to->z > intervention_max_z) ||
+         (from->z <= 0.0f && to->z < intervention_min_z))) return FALSE;
+
+    if (fmaxf(from->z, to->z) < intervention_min_z ||
+        fminf(from->z, to->z) > intervention_max_z) return FALSE;
+    float enter = 0.0f, leave = 1.0f;
+    float dz = to->z - from->z;
+    if (dz != 0.0f) {
+        float at_min = (intervention_min_z - from->z) / dz;
+        float at_max = (intervention_max_z - from->z) / dz;
+        enter = fmaxf(0.0f, fminf(at_min, at_max));
+        leave = fminf(1.0f, fmaxf(at_min, at_max));
+    }
+    float dx = to->x - from->x;
+    float enter_x = from->x + enter * dx, leave_x = from->x + leave * dx;
+    return fmaxf(enter_x, leave_x) >= intervention_min_x &&
+           fminf(enter_x, leave_x) <= intervention_max_x;
+}
+
 static BOOL bot_unsafe_nav_floor(const BotVector *point) {
     /* Prisoners has a thin collision lip above the lower spiral under the
      * red flag. Keep the lower floor and the adjacent walkway in the graph. */
     return bot_on_oppression_ledge(point) ||
+           (!strcmp(bot_match_map, "M_DM3") && bot_in_intervention_obstruction(point)) ||
            (bot_ctf_match && !strcmp(bot_match_map, "M_CTF1") &&
             point->x >= 17.0f && point->x <= 27.5f && point->z >= 3.25f && point->z <= 8.25f &&
             point->y > -5.94f && point->y < -5.75f);
@@ -582,6 +623,7 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float rise = to->y - from->y;
     float max_rise = host_route ? fminf(5.0f, distance * 0.72f) : fminf(2.0f, distance * 0.4f);
     if (distance < 0.65f || distance > 12.0f || fabsf(rise) > max_rise) return FALSE;
+    if (bot_crosses_intervention_obstruction(from, to)) return FALSE;
     float dx = (to->x - from->x) / distance;
     float dz = (to->z - from->z) / distance;
     float length = hypotf(distance, rise);
@@ -605,6 +647,38 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
 
 static BOOL bot_walkable(const void *world, const void *ignore, const BotVector *from, const BotVector *to) {
     return bot_walkable_segment(world, ignore, from, to, FALSE);
+}
+
+/* Bot jumps rise about 0.34 units. Leave room for the actor to clear a low
+ * lip while descending, with supported floor across the landing width. */
+static BOOL bot_can_jump_obstacle(const void *world, const void *ignore,
+                                  const BotVector *position, float dx, float dz, BotVector *landing) {
+    const BotVector forward = {dx, 0.0f, dz, 0.0f};
+    const BotVector up = {0.0f, 1.0f, 0.0f, 0.0f};
+    const BotVector down = {0.0f, -1.0f, 0.0f, 0.0f};
+    BotVector ray = *position;
+    ray.y += 0.11f;
+    if (!bot_trace_native(&forward, world, 7, &ray, 0.85f, ignore, NULL)) return FALSE;
+
+    const float clearance = 0.22f, reach = 1.35f;
+    const BotVector end = {position->x + dx * reach, position->y, position->z + dz * reach, 1.0f};
+    for (int side = -1; side <= 1; ++side) {
+        ray = (BotVector){position->x + 0.34f * side * dz, position->y + clearance,
+                          position->z - 0.34f * side * dx, 1.0f};
+        if (bot_trace_native(&forward, world, 7, &ray, reach + 0.34f, ignore, NULL)) return FALSE;
+        for (int i = 0; i <= 2; ++i) {
+            BotVector headroom = {ray.x + dx * reach * 0.5f * i, ray.y,
+                                  ray.z + dz * reach * 0.5f * i, 1.0f};
+            if (bot_trace_native(&up, world, 7, &headroom, 1.4f, ignore, NULL)) return FALSE;
+        }
+        ray.x += dx * reach;
+        ray.z += dz * reach;
+        BotRayHit floor;
+        if (!bot_trace_native(&down, world, 5, &ray, 0.4f, ignore, &floor) ||
+            fabsf(floor.position.y - position->y) > 0.15f || bot_unsafe_nav_floor(&floor.position)) return FALSE;
+    }
+    *landing = end;
+    return TRUE;
 }
 
 static float bot_detour_revisit_cost(const Bot *bot, const BotVector *candidate) {
@@ -1213,6 +1287,73 @@ static float bot_aim_sample(Bot *bot) {
     return (bot->aim_random >> 8) * (1.0f / 16777216.0f);
 }
 
+static BOOL bot_try_grenade(Bot *bot, unsigned slot, unsigned char *actor, const unsigned char *motion,
+                            const unsigned char *weapon, const void *world, const BotVector *position,
+                            const unsigned char *opponent, const BotVector *chest, DWORD now) {
+    if (bot_team_match || !bot_word(actor, 0x1b8) || (bot->last_grenade && now - bot->last_grenade < 9000))
+        return FALSE;
+    /* A Pulse Carbine takes the native launcher path, which uses its own aim. */
+    if (bot_weapon_kind(weapon) == 0x66 || !bot_pointer(motion, 0x598)) return FALSE;
+    unsigned char *grenades = bot_pointer(actor, 0x18c);
+    if (!grenades || bot_pointer(grenades, 8) != actor ||
+        bot_word(grenades, 0xd98) || *(const float *)(grenades + 4) > 0.0f) return FALSE;
+
+    BotVector origin = {position->x, position->y + 1.35f, position->z, 1.0f};
+    float dx = chest->x - origin.x, dz = chest->z - origin.z;
+    float distance = hypotf(dx, dz), height = chest->y - origin.y;
+    float tick = *(const float *)0x0069d644;
+    if (distance < 10.0f || distance > 18.0f || fabsf(height) > 2.25f ||
+        !(tick >= 0.004f && tick <= 0.06f)) return FALSE;
+
+    /* The engine launches at about 25 units per second and subtracts 0.3
+     * vertical velocity per update. Allow for drag when estimating travel time. */
+    float flight = distance / 23.0f;
+    float drop = 0.15f / tick * flight * flight;
+    float rise = height + drop;
+    if (rise > distance * 0.5f) return FALSE;
+    BotVector previous = origin;
+    for (unsigned step = 1; step <= 5; ++step) {
+        float fraction = step * 0.2f;
+        BotVector point = {origin.x + dx * fraction, origin.y + (rise - drop * fraction) * fraction,
+                           origin.z + dz * fraction, 1.0f};
+        if (!bot_visible(world, &previous, &point, actor + 4, step == 5 ? opponent + 4 : NULL)) return FALSE;
+        previous = point;
+    }
+
+    float inverse_length = 1.0f / hypotf(distance, rise);
+    BotVector forward = {dx * inverse_length, rise * inverse_length, dz * inverse_length, 0.0f};
+    BotVector right = {dz / distance, 0.0f, -dx / distance, 0.0f};
+    BotVector up = {right.z * forward.y, right.x * forward.z - right.z * forward.x,
+                    -right.x * forward.y, 0.0f};
+    _Alignas(16) BotShotTransform transform = {right, up, forward, origin};
+    ((GrenadeLaunch)0x0049f4a0)(grenades, &transform);
+    if (!bot_word(grenades, 0xd98)) return FALSE;
+    /* The projectile routine is shared with replicated throws and leaves ammo to its caller. */
+    DWORD ammo = bot_word(actor, 0x1b8) - 1;
+    *(DWORD *)(actor + 0x1b8) = ammo;
+    bot->last_grenade = bot->last_shot = now;
+    bot->burst_rounds = 0;
+    logf_("bot %u: threw grenade at %.2f %.2f %.2f, %lu remaining", slot, chest->x, chest->y, chest->z, ammo);
+    return TRUE;
+}
+
+static BOOL bot_rocket_clear(unsigned slot, const void *world, const void *ignore,
+                             const BotVector *origin, const BotVector *forward, const BotVector *impact) {
+    const float clearance = 12.0f;
+    BotVector clear_point = {origin->x + clearance * forward->x, origin->y + clearance * forward->y,
+                             origin->z + clearance * forward->z, 1.0f};
+    if (!bot_visible(world, origin, &clear_point, ignore, NULL)) return FALSE;
+    if (!bot_team_match) return TRUE;
+
+    for (unsigned ally = 0; ally <= BOT_COUNT; ++ally) {
+        if (ally == slot || bot_teams[ally] != bot_teams[slot] || !bot_alive(bot_participants[ally])) continue;
+        const BotVector *point = (const BotVector *)bot_pointer(bot_participants[ally], 0x44);
+        if (point && hypotf(bot_ground_distance(impact, point), impact->y - point->y - 1.15f) < clearance)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned char *motion, const BotVector *position,
                        const unsigned char *opponent, const void *world, DWORD now, BOOL moving) {
     const BotVector *player = opponent ? (const BotVector *)bot_pointer(opponent, 0x44) : NULL;
@@ -1220,23 +1361,80 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     unsigned char *weapon = weapon_slot < 5 ? bot_pointer(actor, 0x174 + 4 * weapon_slot) : NULL;
     if (!weapon || bot_pointer(weapon, 0x124) != actor) return;
     DWORD vtable = bot_word(weapon, 0);
+    /* A pending switch uses a real slot. The engine clears it to -1 once equipped. */
+    if (vtable == 0x00681014) {
+        DWORD pending_slot = bot_word(actor, 0x184);
+        if (pending_slot < 5 && pending_slot != weapon_slot) return;
+    }
+    BOOL shotgun = vtable == 0x006804bc;
+    BOOL bolter = vtable == 0x0067f794;
+    BOOL rocket = vtable == 0x006802dc;
+    BOOL single_round = shotgun || bolter || rocket || vtable == 0x00680694 || vtable == 0x00681014;
     DWORD fire = 0;
+    unsigned primary_interval_offset = 0x80;
+    const char *weapon_name;
     switch (vtable) {
-        case 0x00680c44: fire = 0x004afbe0; break; /* Pulse Carbine */
-        case 0x00680e3c: fire = 0x004b12d0; break; /* Pulse Rifle */
-        case 0x0067f5a4: fire = 0x004a2b40; break; /* Autogun */
+        case 0x00680c44:
+            fire = 0x004afbe0;
+            weapon_name = "Pulse Carbine";
+            break;
+        case 0x00680e3c:
+            fire = 0x004b12d0;
+            weapon_name = "Pulse Rifle";
+            break;
+        case 0x0067f96c:
+            fire = 0x004a4f50;
+            weapon_name = "Lasgun";
+            primary_interval_offset = 0x78;
+            break;
+        case 0x006804bc:
+            fire = 0x004ab9e0;
+            weapon_name = "Shotgun";
+            primary_interval_offset = 0x40;
+            break;
+        case 0x0067f794:
+            fire = 0x004a3d20;
+            weapon_name = "Bolter";
+            break;
+        case 0x006802dc:
+            fire = 0x004aa930;
+            weapon_name = "Rocket Launcher";
+            primary_interval_offset = 0x88;
+            break;
+        case 0x00680694:
+            fire = 0x004acdb0;
+            weapon_name = "Sniper Rifle";
+            break;
+        case 0x00681014:
+            fire = 0x004b29e0;
+            weapon_name = "Rail Rifle";
+            primary_interval_offset = 0x40;
+            break;
+        case 0x0067f5a4:
+            fire = 0x004a2b40;
+            weapon_name = "Autogun";
+            primary_interval_offset = 0x50;
+            break;
+        default:
+            weapon_name = NULL;
+            break;
     }
     if (vtable != bot->last_weapon_vtable) {
         logf_("bot %u: weapon vtable=%08lx fire=%08lx", slot, vtable, fire);
         bot->last_weapon_vtable = vtable;
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
     }
     if (!fire || bot_word((const void *)vtable, 0x34) != fire) return;
+    DWORD state = bot_word(weapon, 0x138);
+    /* Finish any queued alternate shot before firing again. */
+    if ((shotgun || bolter) && (weapon[0x278] || weapon[0x279])) return;
+    if (shotgun && (state == 3 || state >= 0x100)) return;
+    if (bolter && *(const float *)(weapon + 0x148) > 0.0f) return;
     DWORD ammo = bot_word(weapon, 0x144);
     if (!ammo) {
-        bot->autogun_rounds = 0;
-        if (bot_team_match && bot_switch_empty_weapon(bot, slot, actor, weapon, weapon_slot, now)) return;
-        if (bot_word(weapon, 0x138) != 3 && (!bot->reload_started || now - bot->reload_started >= 4000)) {
+        bot->burst_rounds = 0;
+        if (bot_switch_empty_weapon(bot, slot, actor, weapon, weapon_slot, now)) return;
+        if (state != 3 && (!bot->reload_started || now - bot->reload_started >= 4000)) {
             bot->reload_started = now;
             ((WeaponReload)0x0049aed0)(weapon);
             logf_("bot %u: requested reload for empty magazine, state=%lu", slot, bot_word(weapon, 0x138));
@@ -1248,17 +1446,22 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         bot->reload_started = 0;
     }
     if (!player || !bot_word(opponent, 0x1a8)) {
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
         bot->clear_since = 0;
         return;
     }
 
     DWORD shot_interval = 850;
-    if (bot->autogun_rounds) {
+    if (bot->burst_rounds || single_round) {
         const unsigned char *properties = bot_pointer(weapon, 0x1b8);
-        float primary_interval = properties ? *(const float *)(properties + 0x50) : 0.0f;
-        shot_interval = primary_interval >= 0.025f && primary_interval <= 0.5f ?
-                        (DWORD)ceilf(primary_interval * 1000.0f) : 120;
+        float primary_interval = properties ? *(const float *)(properties + primary_interval_offset) : 0.0f;
+        if (single_round) {
+            if (primary_interval > 0.85f && primary_interval <= 8.0f)
+                shot_interval = (DWORD)ceilf(primary_interval * 1000.0f);
+        } else {
+            shot_interval = primary_interval >= 0.025f && primary_interval <= 0.85f ?
+                            (DWORD)ceilf(primary_interval * 1000.0f) : 120;
+        }
     }
     if (now - bot->last_shot < shot_interval) return;
 
@@ -1266,8 +1469,9 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     float dy = player->y - position->y;
     float dz = player->z - position->z;
     float ground_distance_squared = dx * dx + dz * dz;
-    if (!(ground_distance_squared > 0.25f && ground_distance_squared + dy * dy < 35.0f * 35.0f)) {
-        bot->autogun_rounds = 0;
+    float range_squared = ground_distance_squared + dy * dy;
+    if (!(ground_distance_squared > 0.25f && range_squared < 35.0f * 35.0f)) {
+        bot->burst_rounds = 0;
         bot->clear_since = 0;
         return;
     }
@@ -1283,7 +1487,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     BotVector chest = {player->x, player->y + 1.15f, player->z, 1.0f};
     if (!bot_visible(world, &origin, &chest, actor + 4, opponent + 4)) {
         bot->last_shot = now;
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
         bot->clear_since = 0;
         if (!bot->shot_blocked) logf_("bot %u: holding fire without a clear line of sight", slot);
         bot->shot_blocked = TRUE;
@@ -1291,15 +1495,16 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
     if (bot->shot_blocked) logf_("bot %u: reacquired firing line", slot);
     bot->shot_blocked = FALSE;
-    if (bot_switch_for_range(bot, slot, actor, weapon, weapon_slot,
-                             ground_distance_squared + dy * dy, now)) return;
+    if (bot_switch_for_range(bot, slot, actor, weapon, weapon_slot, range_squared, now)) return;
     const BotDifficultyProfile *difficulty = &bot_match_profile;
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;
-    if (!moving && !bot->roaming && !bot->autogun_rounds && !bot->strafe_started &&
+    if (bot_try_grenade(bot, slot, actor, motion, weapon, world, position, opponent, &chest, now)) return;
+    if (shotgun && range_squared > bot_shotgun_max_range * bot_shotgun_max_range) return;
+    if (rocket && range_squared < bot_rocket_min_range * bot_rocket_min_range) return;
+    if (!moving && !bot->roaming && !bot->burst_rounds && !bot->strafe_started &&
         bot_plan_strafe(bot, slot, world, actor + 4, position, player, now, TRUE)) return;
     if (bot->strafe_started && now - bot->strafe_started < 100) return;
-    bot->last_shot = now;
     if (!moving) {
         *(float *)(motion + 0x59c) = atan2f(dx, dz);
         *(float *)(motion + 0x5a0) = -atan2f(dy, sqrtf(ground_distance_squared));
@@ -1310,7 +1515,6 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     float horizontal = sqrtf(dx * dx + dz * dz);
     if (!(horizontal > 0.1f)) return;
     if (difficulty->spread_at_30 > 0.0f) {
-        if (!bot->aim_random) bot->aim_random = (bot->started ^ (slot * 0x9e3779b9u)) | 1;
         float angle = bot_aim_sample(bot) * 6.28318531f;
         float spread = difficulty->spread_at_30 * (horizontal / 30.0f) * sqrtf(bot_aim_sample(bot));
         float lateral = spread * cosf(angle);
@@ -1328,11 +1532,35 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
                     -right.x * forward.y, 0.0f};
     _Alignas(16) BotShotTransform transform = {right, up, forward, origin};
 
+    if (rocket && !bot_rocket_clear(slot, world, actor + 4, &origin, &forward, &chest)) return;
+    bot->last_shot = now;
+    BOOL alternate_fire = ammo >= 2 && ((shotgun && range_squared <= 8.0f * 8.0f) ||
+                          (bolter && !bot->burst_rounds && range_squared >= 18.0f * 18.0f));
+    /* Native follow-up shots and shotgun pellets use the stored transform. */
+    if (shotgun || alternate_fire) memcpy(weapon + 0x9c, &transform, sizeof(transform));
     ((WeaponFire)fire)(weapon, &transform, 0);
     DWORD remaining_ammo = bot_word(weapon, 0x144);
-    if (vtable == 0x0067f5a4 && remaining_ammo < ammo) {
-        if (!bot->autogun_rounds) bot->autogun_rounds = 5;
-        --bot->autogun_rounds;
+    if (remaining_ammo < ammo) {
+        if (alternate_fire && remaining_ammo) {
+            weapon[0x278] = 1;
+            *(float *)(weapon + 0x27c) = 0.2f;
+            logf_("bot %u: queued %s alternate-fire %s", slot,
+                  shotgun ? "shotgun" : weapon_name, shotgun ? "shell" : "round");
+        } else if (shotgun) {
+            *(DWORD *)(weapon + 0x138) = 0x101;
+            *(float *)(weapon + 0x188) = 0.0f;
+        } else if (!single_round) {
+            if (!bot->burst_rounds) {
+                float sample = bot_aim_sample(bot);
+                unsigned rounds;
+                if (range_squared <= 11.0f * 11.0f) rounds = 5 + (unsigned)(sample * 4);
+                else if (range_squared < 22.0f * 22.0f) rounds = 2 + (unsigned)(sample * 3);
+                else rounds = 1 + (unsigned)(sample * 2);
+                bot->burst_rounds = rounds < ammo ? rounds : ammo;
+                logf_("bot %u: %s burst, %u rounds at %.2f units", slot, weapon_name, bot->burst_rounds, sqrtf(range_squared));
+            }
+            --bot->burst_rounds;
+        }
     }
     logf_("bot %u: fired at slot %u at %.2f %.2f %.2f, ammo %lu -> %lu", slot,
           bot->target_slot, player->x, player->y + 1.15f, player->z, ammo, remaining_ammo);
@@ -1448,6 +1676,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         DWORD character = bot_team_match ? bot_word(host, 0x140) : deathmatch_characters[slot - 1];
         bot_spawn_actor(actor, character, &spawn_position, &rotation);
         *bot = (Bot){.started = now, .last_update = now, .last_plan = now, .target_slot = slot,
+                     .aim_random = (now ^ (slot * 0x9e3779b9u)) | 1,
                      .last_respawn = spawn,
                      .last_health = bot_word(actor, 0x1a8)};
         bot->spawn_failed = controller[0x118] != 1 || !bot->last_health;
@@ -1465,7 +1694,12 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     BotVector *target_velocity = (BotVector *)(motion + 0x5e8);
     *target = *position;
     *target_velocity = (BotVector){0};
-    if (now - bot->last_plan >= 200) {
+    /* A jump shares the remote player's native movement simulation. Finish
+     * steering to the checked landing before resuming the route. */
+    enum { jump_input = 0x40c, grounded = 0x608 };
+    motion[jump_input] = 0;
+    BOOL jumping = bot->last_jump && now - bot->last_jump < 650;
+    if (!jumping && now - bot->last_plan >= 200) {
         BOOL tracks_enemy = bot_nav_supported(map);
         BOOL visible;
         unsigned selected = bot_choose_target(bot, slot, position, world, tracks_enemy, &visible);
@@ -1502,7 +1736,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
             bot->target_slot = selected;
             bot->strafe_started = 0;
             bot->trail_next = bot->trail_count = 0;
-            bot->autogun_rounds = 0;
+            bot->burst_rounds = 0;
             bot->clear_since = 0;
             if (!flag_run) {
                 bot->detour_started = bot->progress_checked = 0;
@@ -1553,14 +1787,33 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
                            fabsf(position->y - bot->roam.objective.y) < 0.9f;
     bot_check_stall(bot, slot, position, now, moving || (bot->roaming && !bot->has_goal && !waiting_at_flag));
     float forward = 0.0f, sideways = 0.0f;
-    if (moving) {
-        float speed = bot->strafe_started ? 0.65f : 1.0f;
+    if (moving && !jumping && !bot_team_match && bot->roaming && !bot->strafe_started &&
+        distance >= 1.5f && motion[grounded] && bot->stall.started && now - bot->stall.started >= 750 &&
+        (!bot->last_jump || now - bot->last_jump >= 2000)) {
         float dx = (bot->goal.x - position->x) / distance;
         float dz = (bot->goal.z - position->z) / distance;
-        float lookahead = fminf(distance, 0.42f);
+        if (bot_can_jump_obstacle(world, actor + 4, position, dx, dz, &bot->jump_landing)) {
+            motion[jump_input] = 1;
+            bot->last_jump = now;
+            jumping = TRUE;
+            logf_("bot %u: jumping from %.2f %.2f %.2f toward %.2f %.2f %.2f", slot,
+                  position->x, position->y, position->z, bot->jump_landing.x, bot->jump_landing.y,
+                  bot->jump_landing.z);
+        }
+    }
+    const BotVector *move_goal = jumping ? &bot->jump_landing : &bot->goal;
+    if (jumping) {
+        distance = bot_ground_distance(position, move_goal);
+        moving = distance > 0.28f;
+    }
+    if (moving) {
+        float speed = jumping ? 0.5f : bot->strafe_started ? 0.65f : 1.0f;
+        float dx = (move_goal->x - position->x) / distance;
+        float dz = (move_goal->z - position->z) / distance;
+        float lookahead = fminf(distance, jumping ? 0.15f : 0.42f);
         target->x += lookahead * dx;
         target->z += lookahead * dz;
-        target->y += (bot->goal.y - position->y) * lookahead / distance;
+        if (!jumping) target->y += (move_goal->y - position->y) * lookahead / distance;
         *target_velocity = (BotVector){2.8f * speed * dx, 0.0f, 2.8f * speed * dz, 0.0f};
         forward = 0.55f * speed;
         float yaw = atan2f(dx, dz), pitch = 0.0f;

@@ -8,6 +8,7 @@
 !/FireWarriorBot/
 /FireWarriorBot/*
 !/FireWarriorBot/README.txt
+!/FireWarriorBot/release/
 !/FireWarriorBot/source/
 /FireWarriorBot/source/*
 !/FireWarriorBot/source/*.c
