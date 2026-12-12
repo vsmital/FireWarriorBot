@@ -47,6 +47,7 @@ typedef struct {
 } BotNavPickup;
 
 typedef void (__attribute__((thiscall)) *BotCollectPickup)(void *, void *, DWORD);
+typedef DWORD (__attribute__((thiscall)) *BotMagazineCapacity)(const void *);
 
 static BotNavPickup bot_nav_pickups[BOT_NAV_PICKUPS];
 static unsigned bot_nav_pickup_count;
@@ -220,6 +221,15 @@ static const BotVector *bot_nav_lower_landing(const void *world, const void *ign
     return landing;
 }
 
+static BOOL bot_supported_pickup_weapon(DWORD kind) {
+    return (kind >= 0x65 && kind <= 0x67) || (kind >= 0x69 && kind <= 0x6d) || kind == 0x71;
+}
+
+static DWORD bot_pickup_kind(const BotNavPickup *item) {
+    /* A native trade can change the weapon at this map pickup until it respawns. */
+    return item->kind <= BOT_PICKUP_GRENADE ? item->kind : bot_word(item->object, 0x158);
+}
+
 static void bot_nav_find_pickups(const void *world, const void *ignore) {
     bot_nav_pickup_count = 0;
     const unsigned char *list = *(const unsigned char *const *)0x007d3010;
@@ -232,8 +242,7 @@ static void bot_nav_find_pickups(const void *world, const void *ignore) {
         if (vtable == 0x00681c94) {
             if (object[0x128]) continue; /* Temporary dropped weapons can be freed. */
             kind = bot_word(object, 0x158);
-            if (kind != 0x71 && kind != 0x6d && kind != 0x6c && kind != 0x6b && kind != 0x6a && kind != 0x69 &&
-                kind != 0x67 && kind != 0x66 && kind != 0x65) continue;
+            if (!bot_supported_pickup_weapon(kind)) continue;
         } else if (vtable == 0x00681994 && !bot_team_match) {
             kind = BOT_PICKUP_GRENADE;
         } else if (vtable != 0x00681b04) continue;
@@ -254,14 +263,24 @@ static float bot_nav_pickup_need(const BotNavPickup *item, const unsigned char *
         return health && health <= 340 ? 100.0f + (400.0f - health) * 0.14f : 0.0f;
     }
     if (item->kind == BOT_PICKUP_GRENADE) return bot_word(actor, 0x1b8) == 0 ? 58.0f : 0.0f;
+    DWORD kind = bot_pickup_kind(item);
+    DWORD supply = bot_word(item->object, 0x12c);
+    if (!bot_supported_pickup_weapon(kind) || !supply) return 0.0f;
     const unsigned char *primary = bot_pointer(actor, 0x174), *secondary = bot_pointer(actor, 0x178);
-    DWORD reserve = bot_ammo_reserve(actor, item->kind);
-    if (item->kind == bot_weapon_kind(primary) || item->kind == bot_weapon_kind(secondary)) {
-        DWORD reserve_threshold = item->kind == 0x71 ? 4 :
-                                  item->kind == 0x67 || item->kind == 0x6a || item->kind == 0x6c ? 12 : 40;
+    DWORD secondary_kind = bot_weapon_kind(secondary);
+    if (kind == bot_weapon_kind(primary) || kind == secondary_kind) {
+        DWORD reserve = bot_ammo_reserve(actor, kind);
+        DWORD reserve_threshold = kind == 0x71 ? 4 :
+                                  kind == 0x67 || kind == 0x6a || kind == 0x6c ? 12 : 40;
         return reserve < reserve_threshold ? 83.0f - reserve * 0.3f : 0.0f;
     }
-    return primary && !secondary ? 70.0f : 0.0f;
+    if (!primary) return 0.0f;
+    if (!secondary) return 70.0f;
+    if (!secondary_kind || item->object[0x162]) return 0.0f;
+    DWORD remaining = bot_word(secondary, 0x144) + bot_ammo_reserve(actor, secondary_kind);
+    const unsigned char *vtable = bot_pointer(secondary, 0);
+    DWORD capacity = ((BotMagazineCapacity)bot_word(vtable, 0x3c))(secondary);
+    return capacity && remaining <= capacity / 4 && supply > remaining ? 62.0f : 0.0f;
 }
 
 static void bot_nav_prisoners_links(const void *world, const void *ignore) {
@@ -481,24 +500,29 @@ static BOOL bot_nav_route(Bot *bot, unsigned slot, const void *world, unsigned c
     return TRUE;
 }
 
-static DWORD bot_pickup_supply(const BotNavPickup *item, const unsigned char *actor) {
-    if (item->kind == BOT_PICKUP_HEALTH) return bot_word(actor, 0x1a8);
-    if (item->kind == BOT_PICKUP_GRENADE) return bot_word(actor, 0x1b8);
-    return bot_ammo_reserve(actor, item->kind);
+static DWORD bot_pickup_supply(DWORD kind, const unsigned char *actor) {
+    if (kind == BOT_PICKUP_HEALTH) return bot_word(actor, 0x1a8);
+    if (kind == BOT_PICKUP_GRENADE) return bot_word(actor, 0x1b8);
+    return bot_ammo_reserve(actor, kind);
 }
 
 static void bot_nav_collect(const BotNavPickup *item, unsigned slot, unsigned char *actor) {
-    DWORD before = bot_pickup_supply(item, actor);
-    const DWORD method = item->kind == BOT_PICKUP_HEALTH ? 0x004c8e60 :
-                         item->kind == BOT_PICKUP_GRENADE ? 0x004c8590 : 0x004cad00;
+    DWORD kind = bot_pickup_kind(item);
+    DWORD before = bot_pickup_supply(kind, actor);
+    DWORD old_secondary = bot_weapon_kind(bot_pointer(actor, 0x178));
+    const DWORD method = kind == BOT_PICKUP_HEALTH ? 0x004c8e60 :
+                         kind == BOT_PICKUP_GRENADE ? 0x004c8590 : 0x004cad00;
     const unsigned char *vtable = bot_pointer(item->object, 0);
     if (bot_word(vtable, 0x80) != method) return;
     ((BotCollectPickup)method)(item->object, actor, 0);
-    DWORD after = bot_pickup_supply(item, actor);
-    if (bot_word(item->object, 0x124) != 2)
+    if (old_secondary && old_secondary != kind && bot_weapon_kind(bot_pointer(actor, 0x178)) == kind) {
+        logf_("bot %u: traded secondary weapon 0x%02lx for 0x%02lx", slot, old_secondary, kind);
+    } else if (bot_word(item->object, 0x124) != 2) {
+        DWORD after = bot_pickup_supply(kind, actor);
         logf_("bot %u: collected %s pickup 0x%02lx, %lu -> %lu", slot,
-              item->kind == BOT_PICKUP_HEALTH ? "health" : item->kind == BOT_PICKUP_GRENADE ? "grenade" : "weapon",
-              item->kind, before, after);
+              kind == BOT_PICKUP_HEALTH ? "health" : kind == BOT_PICKUP_GRENADE ? "grenade" : "weapon",
+              kind, before, after);
+    }
 }
 
 static BOOL bot_nav_rejoin(Bot *bot, unsigned slot, const void *world, const void *ignore,
@@ -541,7 +565,7 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
     }
     const BotNavPickup *item = roam->pickup ? &bot_nav_pickups[roam->pickup - 1] : NULL;
     BOOL stalled_step = roam->count && now - roam->step_started >= 5000;
-    if (stalled_step || (roam->count && item && !bot_nav_pickup_need(item, actor))) {
+    if (stalled_step || (item && !bot_nav_pickup_need(item, actor))) {
         roam->passed_pickup = roam->pickup;
         roam->pickup = 0;
         item = NULL;
