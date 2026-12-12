@@ -355,8 +355,7 @@ static void bot_nav_build(BotMap map, const unsigned char *mission, const void *
             if (node) bot_nav_nodes[node].interest = TRUE;
         }
     }
-    if (bot_team_match) bot_nav_find_pickups(world, ignore);
-    else bot_nav_pickup_count = 0;
+    bot_nav_find_pickups(world, ignore);
     logf_("bot: %s navigation sampled %u points and %u pickups in %lu ms",
           layout->name, bot_nav_count, bot_nav_pickup_count, GetTickCount() - started);
 }

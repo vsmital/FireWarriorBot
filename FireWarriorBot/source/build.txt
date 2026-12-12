@@ -20,6 +20,7 @@ Offline bots
   Select Divided, Assault, Intervention, or Redemption for Deathmatch.
   Deathmatch bots use a mix of stock multiplayer characters, with each bot
   slot keeping the same character across respawns.
+  Deathmatch bots seek supported weapon and health pickups while roaming.
   For Team Deathmatch or Capture the Flag, select Prisoners, Oppression,
   Deception, or Ballistic. In Capture the Flag, bots can take and capture
   flags and return their team's dropped flag. The game handles flag scoring.

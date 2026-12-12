@@ -1276,7 +1276,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     DWORD ammo = bot_word(weapon, 0x144);
     if (!ammo) {
         bot->autogun_rounds = 0;
-        if (bot_team_match && bot_switch_empty_weapon(bot, slot, actor, weapon, weapon_slot, now)) return;
+        if (bot_switch_empty_weapon(bot, slot, actor, weapon, weapon_slot, now)) return;
         if (bot_word(weapon, 0x138) != 3 && (!bot->reload_started || now - bot->reload_started >= 4000)) {
             bot->reload_started = now;
             ((WeaponReload)0x0049aed0)(weapon);
