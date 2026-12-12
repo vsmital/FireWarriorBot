@@ -83,7 +83,7 @@ static BOOL bot_try_weapon_switch(Bot *bot, unsigned slot, unsigned char *actor,
     bot->last_switch = now;
     if (bot_word(actor, 0x184) != 1 - equipped) return FALSE;
     bot->reload_started = 0;
-    bot->autogun_rounds = 0;
+    bot->burst_rounds = 0;
     logf_("bot %u: switching to weapon 0x%02lx", slot, backup_kind);
     return TRUE;
 }

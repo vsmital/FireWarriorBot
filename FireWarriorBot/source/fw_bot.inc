@@ -101,7 +101,7 @@ typedef struct {
     unsigned detour_next, detour_count;
     unsigned blocked_next;
     unsigned host_route_step, host_route_goal_step;
-    unsigned autogun_rounds;
+    unsigned burst_rounds;
     unsigned ramp;
     int ramp_step, ramp_direction;
     DWORD started, last_update, last_shot, last_plan, died, reload_started, last_switch;
@@ -1300,7 +1300,7 @@ static BOOL bot_try_grenade(Bot *bot, unsigned slot, unsigned char *actor, const
     DWORD ammo = bot_word(actor, 0x1b8) - 1;
     *(DWORD *)(actor + 0x1b8) = ammo;
     bot->last_grenade = bot->last_shot = now;
-    bot->autogun_rounds = 0;
+    bot->burst_rounds = 0;
     logf_("bot %u: threw grenade at %.2f %.2f %.2f, %lu remaining", slot, chest->x, chest->y, chest->z, ammo);
     return TRUE;
 }
@@ -1313,20 +1313,35 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     if (!weapon || bot_pointer(weapon, 0x124) != actor) return;
     DWORD vtable = bot_word(weapon, 0);
     DWORD fire = 0;
+    unsigned primary_interval_offset = 0x80; /* Pulse weapons */
+    const char *weapon_name;
     switch (vtable) {
-        case 0x00680c44: fire = 0x004afbe0; break; /* Pulse Carbine */
-        case 0x00680e3c: fire = 0x004b12d0; break; /* Pulse Rifle */
-        case 0x0067f5a4: fire = 0x004a2b40; break; /* Autogun */
+        case 0x00680c44:
+            fire = 0x004afbe0;
+            weapon_name = "Pulse Carbine";
+            break;
+        case 0x00680e3c:
+            fire = 0x004b12d0;
+            weapon_name = "Pulse Rifle";
+            break;
+        case 0x0067f5a4:
+            fire = 0x004a2b40;
+            weapon_name = "Autogun";
+            primary_interval_offset = 0x50;
+            break;
+        default:
+            weapon_name = NULL;
+            break;
     }
     if (vtable != bot->last_weapon_vtable) {
         logf_("bot %u: weapon vtable=%08lx fire=%08lx", slot, vtable, fire);
         bot->last_weapon_vtable = vtable;
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
     }
     if (!fire || bot_word((const void *)vtable, 0x34) != fire) return;
     DWORD ammo = bot_word(weapon, 0x144);
     if (!ammo) {
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
         if (bot_switch_empty_weapon(bot, slot, actor, weapon, weapon_slot, now)) return;
         if (bot_word(weapon, 0x138) != 3 && (!bot->reload_started || now - bot->reload_started >= 4000)) {
             bot->reload_started = now;
@@ -1340,16 +1355,16 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         bot->reload_started = 0;
     }
     if (!player || !bot_word(opponent, 0x1a8)) {
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
         bot->clear_since = 0;
         return;
     }
 
     DWORD shot_interval = 850;
-    if (bot->autogun_rounds) {
+    if (bot->burst_rounds) {
         const unsigned char *properties = bot_pointer(weapon, 0x1b8);
-        float primary_interval = properties ? *(const float *)(properties + 0x50) : 0.0f;
-        shot_interval = primary_interval >= 0.025f && primary_interval <= 0.5f ?
+        float primary_interval = properties ? *(const float *)(properties + primary_interval_offset) : 0.0f;
+        shot_interval = primary_interval >= 0.025f && primary_interval <= 0.85f ?
                         (DWORD)ceilf(primary_interval * 1000.0f) : 120;
     }
     if (now - bot->last_shot < shot_interval) return;
@@ -1360,7 +1375,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     float ground_distance_squared = dx * dx + dz * dz;
     float range_squared = ground_distance_squared + dy * dy;
     if (!(ground_distance_squared > 0.25f && range_squared < 35.0f * 35.0f)) {
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
         bot->clear_since = 0;
         return;
     }
@@ -1376,7 +1391,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     BotVector chest = {player->x, player->y + 1.15f, player->z, 1.0f};
     if (!bot_visible(world, &origin, &chest, actor + 4, opponent + 4)) {
         bot->last_shot = now;
-        bot->autogun_rounds = 0;
+        bot->burst_rounds = 0;
         bot->clear_since = 0;
         if (!bot->shot_blocked) logf_("bot %u: holding fire without a clear line of sight", slot);
         bot->shot_blocked = TRUE;
@@ -1389,7 +1404,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;
     if (bot_try_grenade(bot, slot, actor, motion, weapon, world, position, opponent, &chest, now)) return;
-    if (!moving && !bot->roaming && !bot->autogun_rounds && !bot->strafe_started &&
+    if (!moving && !bot->roaming && !bot->burst_rounds && !bot->strafe_started &&
         bot_plan_strafe(bot, slot, world, actor + 4, position, player, now, TRUE)) return;
     if (bot->strafe_started && now - bot->strafe_started < 100) return;
     bot->last_shot = now;
@@ -1422,17 +1437,17 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
 
     ((WeaponFire)fire)(weapon, &transform, 0);
     DWORD remaining_ammo = bot_word(weapon, 0x144);
-    if (vtable == 0x0067f5a4 && remaining_ammo < ammo) {
-        if (!bot->autogun_rounds) {
+    if (remaining_ammo < ammo) {
+        if (!bot->burst_rounds) {
             float sample = bot_aim_sample(bot);
             unsigned rounds;
             if (range_squared <= 11.0f * 11.0f) rounds = 3 + (unsigned)(sample * 3);
             else if (range_squared < 22.0f * 22.0f) rounds = 2 + (unsigned)(sample * 3);
             else rounds = 1 + (unsigned)(sample * 2);
-            bot->autogun_rounds = rounds < ammo ? rounds : ammo;
-            logf_("bot %u: Autogun burst, %u rounds at %.2f units", slot, bot->autogun_rounds, sqrtf(range_squared));
+            bot->burst_rounds = rounds < ammo ? rounds : ammo;
+            logf_("bot %u: %s burst, %u rounds at %.2f units", slot, weapon_name, bot->burst_rounds, sqrtf(range_squared));
         }
-        --bot->autogun_rounds;
+        --bot->burst_rounds;
     }
     logf_("bot %u: fired at slot %u at %.2f %.2f %.2f, ammo %lu -> %lu", slot,
           bot->target_slot, player->x, player->y + 1.15f, player->z, ammo, remaining_ammo);
@@ -1603,7 +1618,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
             bot->target_slot = selected;
             bot->strafe_started = 0;
             bot->trail_next = bot->trail_count = 0;
-            bot->autogun_rounds = 0;
+            bot->burst_rounds = 0;
             bot->clear_since = 0;
             if (!flag_run) {
                 bot->detour_started = bot->progress_checked = 0;
