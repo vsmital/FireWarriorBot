@@ -108,8 +108,8 @@ typedef struct {
     DWORD detour_started, progress_checked, last_health, last_weapon_vtable;
     DWORD last_enemy_seen;
     DWORD strafe_started, next_strafe;
-    DWORD clear_since, aim_random, last_grenade;
-    BotVector enemy_position;
+    DWORD clear_since, aim_random, last_grenade, last_jump;
+    BotVector enemy_position, jump_landing;
     const BotVector *last_respawn;
     BOOL has_goal, following_trail, spawn_failed, shot_blocked, ramp_entered;
     BOOL following_host_route, roaming;
@@ -489,6 +489,7 @@ static float bot_ground_distance(const BotVector *a, const BotVector *b) {
 
 static void bot_log_stall(const Bot *bot, unsigned slot, const BotVector *position,
                           DWORD now, const char *event) {
+    if (!bot_stall_log_path[0]) return;
     FILE *log = fopen(bot_stall_log_path, "a");
     if (!log) {
         logf_("bot %u: could not append to fw_bot_stalls.log", slot);
@@ -512,7 +513,6 @@ static void bot_log_stall(const Bot *bot, unsigned slot, const BotVector *positi
 }
 
 static void bot_check_stall(Bot *bot, unsigned slot, const BotVector *position, DWORD now, BOOL wants_move) {
-    if (!bot_stall_log_path[0]) return;
     BotStall *stall = &bot->stall;
     /* A brief pause to choose a new route still belongs to the same attempt. */
     if (stall->started && now - stall->last_intent > 750) *stall = (BotStall){0};
@@ -647,6 +647,38 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
 
 static BOOL bot_walkable(const void *world, const void *ignore, const BotVector *from, const BotVector *to) {
     return bot_walkable_segment(world, ignore, from, to, FALSE);
+}
+
+/* Bot jumps rise about 0.34 units. Leave room for the actor to clear a low
+ * lip while descending, with supported floor across the landing width. */
+static BOOL bot_can_jump_obstacle(const void *world, const void *ignore,
+                                  const BotVector *position, float dx, float dz, BotVector *landing) {
+    const BotVector forward = {dx, 0.0f, dz, 0.0f};
+    const BotVector up = {0.0f, 1.0f, 0.0f, 0.0f};
+    const BotVector down = {0.0f, -1.0f, 0.0f, 0.0f};
+    BotVector ray = *position;
+    ray.y += 0.11f;
+    if (!bot_trace_native(&forward, world, 7, &ray, 0.85f, ignore, NULL)) return FALSE;
+
+    const float clearance = 0.22f, reach = 1.35f;
+    const BotVector end = {position->x + dx * reach, position->y, position->z + dz * reach, 1.0f};
+    for (int side = -1; side <= 1; ++side) {
+        ray = (BotVector){position->x + 0.34f * side * dz, position->y + clearance,
+                          position->z - 0.34f * side * dx, 1.0f};
+        if (bot_trace_native(&forward, world, 7, &ray, reach + 0.34f, ignore, NULL)) return FALSE;
+        for (int i = 0; i <= 2; ++i) {
+            BotVector headroom = {ray.x + dx * reach * 0.5f * i, ray.y,
+                                  ray.z + dz * reach * 0.5f * i, 1.0f};
+            if (bot_trace_native(&up, world, 7, &headroom, 1.4f, ignore, NULL)) return FALSE;
+        }
+        ray.x += dx * reach;
+        ray.z += dz * reach;
+        BotRayHit floor;
+        if (!bot_trace_native(&down, world, 5, &ray, 0.4f, ignore, &floor) ||
+            fabsf(floor.position.y - position->y) > 0.15f || bot_unsafe_nav_floor(&floor.position)) return FALSE;
+    }
+    *landing = end;
+    return TRUE;
 }
 
 static float bot_detour_revisit_cost(const Bot *bot, const BotVector *candidate) {
@@ -1662,7 +1694,12 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
     BotVector *target_velocity = (BotVector *)(motion + 0x5e8);
     *target = *position;
     *target_velocity = (BotVector){0};
-    if (now - bot->last_plan >= 200) {
+    /* A jump shares the remote player's native movement simulation. Finish
+     * steering to the checked landing before resuming the route. */
+    enum { jump_input = 0x40c, grounded = 0x608 };
+    motion[jump_input] = 0;
+    BOOL jumping = bot->last_jump && now - bot->last_jump < 650;
+    if (!jumping && now - bot->last_plan >= 200) {
         BOOL tracks_enemy = bot_nav_supported(map);
         BOOL visible;
         unsigned selected = bot_choose_target(bot, slot, position, world, tracks_enemy, &visible);
@@ -1750,14 +1787,33 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
                            fabsf(position->y - bot->roam.objective.y) < 0.9f;
     bot_check_stall(bot, slot, position, now, moving || (bot->roaming && !bot->has_goal && !waiting_at_flag));
     float forward = 0.0f, sideways = 0.0f;
-    if (moving) {
-        float speed = bot->strafe_started ? 0.65f : 1.0f;
+    if (moving && !jumping && !bot_team_match && bot->roaming && !bot->strafe_started &&
+        distance >= 1.5f && motion[grounded] && bot->stall.started && now - bot->stall.started >= 750 &&
+        (!bot->last_jump || now - bot->last_jump >= 2000)) {
         float dx = (bot->goal.x - position->x) / distance;
         float dz = (bot->goal.z - position->z) / distance;
-        float lookahead = fminf(distance, 0.42f);
+        if (bot_can_jump_obstacle(world, actor + 4, position, dx, dz, &bot->jump_landing)) {
+            motion[jump_input] = 1;
+            bot->last_jump = now;
+            jumping = TRUE;
+            logf_("bot %u: jumping from %.2f %.2f %.2f toward %.2f %.2f %.2f", slot,
+                  position->x, position->y, position->z, bot->jump_landing.x, bot->jump_landing.y,
+                  bot->jump_landing.z);
+        }
+    }
+    const BotVector *move_goal = jumping ? &bot->jump_landing : &bot->goal;
+    if (jumping) {
+        distance = bot_ground_distance(position, move_goal);
+        moving = distance > 0.28f;
+    }
+    if (moving) {
+        float speed = jumping ? 0.5f : bot->strafe_started ? 0.65f : 1.0f;
+        float dx = (move_goal->x - position->x) / distance;
+        float dz = (move_goal->z - position->z) / distance;
+        float lookahead = fminf(distance, jumping ? 0.15f : 0.42f);
         target->x += lookahead * dx;
         target->z += lookahead * dz;
-        target->y += (bot->goal.y - position->y) * lookahead / distance;
+        if (!jumping) target->y += (move_goal->y - position->y) * lookahead / distance;
         *target_velocity = (BotVector){2.8f * speed * dx, 0.0f, 2.8f * speed * dz, 0.0f};
         forward = 0.55f * speed;
         float yaw = atan2f(dx, dz), pitch = 0.0f;
