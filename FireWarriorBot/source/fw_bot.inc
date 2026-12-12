@@ -1351,8 +1351,8 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
     if (!fire || bot_word((const void *)vtable, 0x34) != fire) return;
     DWORD state = bot_word(weapon, 0x138);
-    /* Finish the pump or shell reload before trying to fire again. */
-    if (shotgun && (state == 3 || state >= 0x100)) return;
+    /* Finish the alternate shot, pump or shell reload before firing again. */
+    if (shotgun && (state == 3 || state >= 0x100 || weapon[0x278] || weapon[0x279])) return;
     DWORD ammo = bot_word(weapon, 0x144);
     if (!ammo) {
         bot->burst_rounds = 0;
@@ -1460,8 +1460,15 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     ((WeaponFire)fire)(weapon, &transform, 0);
     DWORD remaining_ammo = bot_word(weapon, 0x144);
     if (shotgun && remaining_ammo < ammo) {
-        *(DWORD *)(weapon + 0x138) = 0x101;
-        *(float *)(weapon + 0x188) = 0.0f;
+        if (remaining_ammo && range_squared <= 8.0f * 8.0f) {
+            /* The native alternate-fire timer releases the second shell before pumping. */
+            weapon[0x278] = 1;
+            *(float *)(weapon + 0x27c) = 0.2f;
+            logf_("bot %u: queued shotgun alternate-fire shell", slot);
+        } else {
+            *(DWORD *)(weapon + 0x138) = 0x101;
+            *(float *)(weapon + 0x188) = 0.0f;
+        }
     } else if (remaining_ammo < ammo) {
         if (!bot->burst_rounds) {
             float sample = bot_aim_sample(bot);
