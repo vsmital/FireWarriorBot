@@ -4,21 +4,31 @@ FireWarriorBot adds offline bots to Deathmatch, Team Deathmatch, and
 Capture the Flag in the Steam version of Warhammer 40,000: Fire Warrior.
 It builds on the
 [Fire Warrior Multiplayer Restored v0.7 beta patch](https://www.moddb.com/games/warhammer-40000-fire-warrior/downloads/fire-warrior-multiplayer-restored),
-which restored multiplayer after GameSpy shut down. The patch loads through
-dxwrapper by Elisha Riedlinger.
+which restored multiplayer after GameSpy shut down. FireWarriorBot ships
+with dxwrapper by Elisha Riedlinger to load its multiplayer plugin.
 
 ## Start an offline bot match
 
-1. Install the original multiplayer patch in a test copy of the Steam game.
-2. Download `fw_mp_bots.asi` from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases)
-   or build it using the [build instructions](FireWarriorBot/source/build.txt).
-   Copy it into that game folder as `fw_mp.asi` to replace the original
-   multiplayer plugin.
-3. From the game folder, run this command in PowerShell to open the host lobby.
+Bot matches run locally in a regular Fire Warrior game instance.
+Dedicated servers and remote players are unsupported in bot mode.
 
-   ```powershell
-   .\FireWarrior.exe -host -room FWBotTest -fwbot -mplog
-   ```
+A clean Steam installation is enough. The ZIP includes `fw_mp.asi`,
+the dxwrapper loader, `fw_bots.ini`, and `Play FireWarriorBot.bat`.
+
+1. Download the `FireWarriorBot.zip` asset from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases).
+2. In Steam, open the game's **Manage** menu and select **Browse local files**.
+   Extract the ZIP contents directly into that folder so `fw_mp.asi`
+   and `Play FireWarriorBot.bat` sit next to `FireWarrior.exe`.
+3. With Steam running, double-click `Play FireWarriorBot.bat`.
+   The host lobby can take a moment to show **Launch**. Wait for it to
+   appear, then select it to start the match.
+
+If you installed the original multiplayer patch earlier, replace its
+`fw_mp.asi` with the one from the ZIP. When extracting over an existing
+installation, skip `fw_bots.ini` to retain your difficulty settings.
+If you use dxwrapper for another mod, also skip `d3d9.dll`,
+`dxwrapper.dll`, and `dxwrapper.ini`. In your existing `dxwrapper.ini`,
+set `LoadPlugins=1` and `LoadFromScriptsOnly=0` under `[Plugins]`.
 
 Existing launch shortcuts using `-fwbot-test` still work.
 
@@ -35,10 +45,13 @@ bots sends one to escort its carrier. The others chase the opposing carrier.
 
 ## Build and release
 
-Each push to `main` builds `fw_mp_bots.asi` and makes it available in the
-workflow run's **Artifacts** section. Push a version tag such as
-`v0.7.0-beta.1` to publish the same file under **Releases**. Version tags
-with a suffix such as `-beta.1` are published as prereleases.
+Each push to `main` builds `FireWarriorBot.zip` and the standalone
+`fw_mp_bots.asi` in the workflow run's **Artifacts** section. Push a
+version tag such as `v0.7.0-beta.1` to publish both files under
+**Releases**. Version tags with a suffix such as `-beta.1` are published
+as prereleases. When updating an existing installation with the
+standalone plugin, copy it next to `FireWarrior.exe` as `fw_mp.asi`.
+See the [build instructions](FireWarriorBot/source/build.txt) to build the plugin locally.
 
 ## Bot controls
 
@@ -57,7 +70,7 @@ to a reused slot starts with zero individual points.
 
 ## Tune bot difficulty
 
-Copy the supplied [`fw_bots.ini`](FireWarriorBot/source/fw_bots.ini)
+The ZIP installs [`fw_bots.ini`](FireWarriorBot/source/fw_bots.ini)
 next to `FireWarrior.exe`. Edit the `[Easy]`, `[Normal]`, or `[Hard]` section
 and select that profile with **F5** in the lobby. The game reads the file at
 the start of each match and uses the built-in default for any missing or

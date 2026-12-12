@@ -3,9 +3,10 @@ Build (any OS, needs Python):
   python -m ziglang cc -target x86-windows-gnu -O2 -s -shared -o fw_mp_bots.asi fw_mp.c
 
 Offline bots
-  Copy fw_mp_bots.asi into the isolated Steam test installation as
-  fw_mp.asi, replacing the original multiplayer plugin.
-  Start from that directory with:
+  Extract FireWarriorBot.zip from GitHub Releases next to FireWarrior.exe
+  and open Play FireWarriorBot.bat to start the host lobby.
+  To test a local build, copy fw_mp_bots.asi into that installation as
+  fw_mp.asi. You can also start from that directory with:
     FireWarrior.exe -host -room FWBotTest -fwbot -mplog
   Existing launch shortcuts can still use -fwbot-test.
   In the host lobby, press F6 to cycle through 0 to 7 bots. The default is 2.
