@@ -1332,8 +1332,9 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     BOOL shotgun = vtable == 0x006804bc;
     BOOL bolter = vtable == 0x0067f794;
     BOOL rocket = vtable == 0x006802dc;
+    BOOL single_round = shotgun || bolter || rocket || vtable == 0x00680694;
     DWORD fire = 0;
-    unsigned primary_interval_offset = 0x80; /* Pulse weapons and Bolter */
+    unsigned primary_interval_offset = 0x80;
     const char *weapon_name;
     switch (vtable) {
         case 0x00680c44:
@@ -1362,6 +1363,10 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
             fire = 0x004aa930;
             weapon_name = "Rocket Launcher";
             primary_interval_offset = 0x88;
+            break;
+        case 0x00680694:
+            fire = 0x004acdb0;
+            weapon_name = "Sniper Rifle";
             break;
         case 0x0067f5a4:
             fire = 0x004a2b40;
@@ -1405,10 +1410,10 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
 
     DWORD shot_interval = 850;
-    if (bot->burst_rounds || shotgun || bolter || rocket) {
+    if (bot->burst_rounds || single_round) {
         const unsigned char *properties = bot_pointer(weapon, 0x1b8);
         float primary_interval = properties ? *(const float *)(properties + primary_interval_offset) : 0.0f;
-        if (shotgun || bolter || rocket) {
+        if (single_round) {
             if (primary_interval > 0.85f && primary_interval <= 8.0f)
                 shot_interval = (DWORD)ceilf(primary_interval * 1000.0f);
         } else {
@@ -1502,7 +1507,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         } else if (shotgun) {
             *(DWORD *)(weapon + 0x138) = 0x101;
             *(float *)(weapon + 0x188) = 0.0f;
-        } else if (!bolter && !rocket) {
+        } else if (!single_round) {
             if (!bot->burst_rounds) {
                 float sample = bot_aim_sample(bot);
                 unsigned rounds;
