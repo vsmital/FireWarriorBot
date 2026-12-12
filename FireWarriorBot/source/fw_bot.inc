@@ -1313,8 +1313,9 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     if (!weapon || bot_pointer(weapon, 0x124) != actor) return;
     DWORD vtable = bot_word(weapon, 0);
     BOOL shotgun = vtable == 0x006804bc;
+    BOOL bolter = vtable == 0x0067f794;
     DWORD fire = 0;
-    unsigned primary_interval_offset = 0x80; /* Pulse weapons */
+    unsigned primary_interval_offset = 0x80; /* Pulse weapons and Bolter */
     const char *weapon_name;
     switch (vtable) {
         case 0x00680c44:
@@ -1335,6 +1336,10 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
             weapon_name = "Shotgun";
             primary_interval_offset = 0x40;
             break;
+        case 0x0067f794:
+            fire = 0x004a3d20;
+            weapon_name = "Bolter";
+            break;
         case 0x0067f5a4:
             fire = 0x004a2b40;
             weapon_name = "Autogun";
@@ -1351,8 +1356,10 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
     if (!fire || bot_word((const void *)vtable, 0x34) != fire) return;
     DWORD state = bot_word(weapon, 0x138);
-    /* Finish the alternate shot, pump or shell reload before firing again. */
-    if (shotgun && (state == 3 || state >= 0x100 || weapon[0x278] || weapon[0x279])) return;
+    /* Finish any queued alternate shot before firing again. */
+    if ((shotgun || bolter) && (weapon[0x278] || weapon[0x279])) return;
+    if (shotgun && (state == 3 || state >= 0x100)) return;
+    if (bolter && *(const float *)(weapon + 0x148) > 0.0f) return;
     DWORD ammo = bot_word(weapon, 0x144);
     if (!ammo) {
         bot->burst_rounds = 0;
@@ -1375,10 +1382,10 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
 
     DWORD shot_interval = 850;
-    if (bot->burst_rounds || shotgun) {
+    if (bot->burst_rounds || shotgun || bolter) {
         const unsigned char *properties = bot_pointer(weapon, 0x1b8);
         float primary_interval = properties ? *(const float *)(properties + primary_interval_offset) : 0.0f;
-        if (shotgun) {
+        if (shotgun || bolter) {
             if (primary_interval > 0.85f && primary_interval <= 3.0f)
                 shot_interval = (DWORD)ceilf(primary_interval * 1000.0f);
         } else {
@@ -1455,31 +1462,33 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
                     -right.x * forward.y, 0.0f};
     _Alignas(16) BotShotTransform transform = {right, up, forward, origin};
 
-    /* The shotgun emits its queued pellets from the stored transform on weapon updates. */
-    if (shotgun) memcpy(weapon + 0x9c, &transform, sizeof(transform));
+    BOOL alternate_fire = ammo >= 2 && ((shotgun && range_squared <= 8.0f * 8.0f) ||
+                          (bolter && !bot->burst_rounds && range_squared >= 18.0f * 18.0f));
+    /* Native follow-up shots and shotgun pellets use the stored transform. */
+    if (shotgun || alternate_fire) memcpy(weapon + 0x9c, &transform, sizeof(transform));
     ((WeaponFire)fire)(weapon, &transform, 0);
     DWORD remaining_ammo = bot_word(weapon, 0x144);
-    if (shotgun && remaining_ammo < ammo) {
-        if (remaining_ammo && range_squared <= 8.0f * 8.0f) {
-            /* The native alternate-fire timer releases the second shell before pumping. */
+    if (remaining_ammo < ammo) {
+        if (alternate_fire && remaining_ammo) {
             weapon[0x278] = 1;
             *(float *)(weapon + 0x27c) = 0.2f;
-            logf_("bot %u: queued shotgun alternate-fire shell", slot);
-        } else {
+            logf_("bot %u: queued %s alternate-fire %s", slot,
+                  shotgun ? "shotgun" : weapon_name, shotgun ? "shell" : "round");
+        } else if (shotgun) {
             *(DWORD *)(weapon + 0x138) = 0x101;
             *(float *)(weapon + 0x188) = 0.0f;
+        } else if (!bolter) {
+            if (!bot->burst_rounds) {
+                float sample = bot_aim_sample(bot);
+                unsigned rounds;
+                if (range_squared <= 11.0f * 11.0f) rounds = 5 + (unsigned)(sample * 4);
+                else if (range_squared < 22.0f * 22.0f) rounds = 2 + (unsigned)(sample * 3);
+                else rounds = 1 + (unsigned)(sample * 2);
+                bot->burst_rounds = rounds < ammo ? rounds : ammo;
+                logf_("bot %u: %s burst, %u rounds at %.2f units", slot, weapon_name, bot->burst_rounds, sqrtf(range_squared));
+            }
+            --bot->burst_rounds;
         }
-    } else if (remaining_ammo < ammo) {
-        if (!bot->burst_rounds) {
-            float sample = bot_aim_sample(bot);
-            unsigned rounds;
-            if (range_squared <= 11.0f * 11.0f) rounds = 5 + (unsigned)(sample * 4);
-            else if (range_squared < 22.0f * 22.0f) rounds = 2 + (unsigned)(sample * 3);
-            else rounds = 1 + (unsigned)(sample * 2);
-            bot->burst_rounds = rounds < ammo ? rounds : ammo;
-            logf_("bot %u: %s burst, %u rounds at %.2f units", slot, weapon_name, bot->burst_rounds, sqrtf(range_squared));
-        }
-        --bot->burst_rounds;
     }
     logf_("bot %u: fired at slot %u at %.2f %.2f %.2f, ammo %lu -> %lu", slot,
           bot->target_slot, player->x, player->y + 1.15f, player->z, ammo, remaining_ammo);

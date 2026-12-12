@@ -58,6 +58,7 @@ static DWORD bot_weapon_kind(const unsigned char *weapon) {
         case 0x0067f5a4: return 0x6b; /* Autogun */
         case 0x0067f96c: return 0x69; /* Imperial Lasgun */
         case 0x006804bc: return 0x6c; /* Shotgun */
+        case 0x0067f794: return 0x6d; /* Imperial Bolter */
         case 0x00680c44: return 0x66; /* Pulse Carbine */
         case 0x00680e3c: return 0x65; /* Pulse Rifle */
         default: return 0;
@@ -66,7 +67,7 @@ static DWORD bot_weapon_kind(const unsigned char *weapon) {
 
 static DWORD bot_ammo_reserve(const unsigned char *actor, DWORD weapon) {
     const unsigned char *inventory = bot_pointer(actor, 0x1b4);
-    return inventory && weapon >= 0x65 && weapon <= 0x6c ? bot_word(inventory, 4 * weapon - 0x190) : 0;
+    return inventory && weapon >= 0x65 && weapon <= 0x6d ? bot_word(inventory, 4 * weapon - 0x190) : 0;
 }
 
 /* The native two-weapon toggle takes the actor in ECX and a zero flag in AL. */
@@ -113,6 +114,9 @@ static BOOL bot_switch_for_range(Bot *bot, unsigned slot, unsigned char *actor,
         if (range_squared <= bot_shotgun_max_range * bot_shotgun_max_range) return FALSE;
     } else if (alternate == 0x6c) {
         if (range_squared > 9.0f * 9.0f) return FALSE;
+    } else if (current == 0x6d || alternate == 0x6d) {
+        /* Prefer a loaded Bolter over the general-purpose backup. */
+        if (alternate != 0x6d) return FALSE;
     } else {
         if (range_squared > 11.0f * 11.0f && range_squared < 22.0f * 22.0f) return FALSE;
         /* Rifle, Carbine, Lasgun and Autogun are ordered from long to short range. */
@@ -213,7 +217,8 @@ static void bot_nav_find_pickups(const void *world, const void *ignore) {
         if (vtable == 0x00681c94) {
             if (object[0x128]) continue; /* Temporary dropped weapons can be freed. */
             kind = bot_word(object, 0x158);
-            if (kind != 0x6c && kind != 0x6b && kind != 0x69 && kind != 0x66 && kind != 0x65) continue;
+            if (kind != 0x6d && kind != 0x6c && kind != 0x6b && kind != 0x69 &&
+                kind != 0x66 && kind != 0x65) continue;
         } else if (vtable == 0x00681994 && !bot_team_match) {
             kind = BOT_PICKUP_GRENADE;
         } else if (vtable != 0x00681b04) continue;
