@@ -10,6 +10,7 @@ typedef void (__attribute__((thiscall)) *LobbyDraw)(void *);
 typedef void (__cdecl *DrawTextLine)(DWORD, const wchar_t *, const SHORT *, int, DWORD, int, int, int);
 typedef void (__attribute__((thiscall)) *WeaponFire)(void *, const BotShotTransform *, DWORD);
 typedef void (__attribute__((thiscall)) *WeaponReload)(void *);
+typedef void (__stdcall *GrenadeLaunch)(void *, const BotShotTransform *);
 typedef void (__attribute__((thiscall)) *KillFeed)(void *, const wchar_t *, const wchar_t *, const DWORD *, int);
 typedef unsigned char (__attribute__((thiscall)) *RosterEligible)(void *);
 
@@ -107,7 +108,7 @@ typedef struct {
     DWORD detour_started, progress_checked, last_health, last_weapon_vtable;
     DWORD last_enemy_seen;
     DWORD strafe_started, next_strafe;
-    DWORD clear_since, aim_random;
+    DWORD clear_since, aim_random, last_grenade;
     BotVector enemy_position;
     const BotVector *last_respawn;
     BOOL has_goal, following_trail, spawn_failed, shot_blocked, ramp_entered;
@@ -1254,6 +1255,56 @@ static float bot_aim_sample(Bot *bot) {
     return (bot->aim_random >> 8) * (1.0f / 16777216.0f);
 }
 
+static BOOL bot_try_grenade(Bot *bot, unsigned slot, unsigned char *actor, const unsigned char *motion,
+                            const unsigned char *weapon, const void *world, const BotVector *position,
+                            const unsigned char *opponent, const BotVector *chest, DWORD now) {
+    if (bot_team_match || !bot_word(actor, 0x1b8) || (bot->last_grenade && now - bot->last_grenade < 9000))
+        return FALSE;
+    /* A Pulse Carbine takes the native launcher path, which uses its own aim. */
+    if (bot_weapon_kind(weapon) == 0x66 || !bot_pointer(motion, 0x598)) return FALSE;
+    unsigned char *grenades = bot_pointer(actor, 0x18c);
+    if (!grenades || bot_pointer(grenades, 8) != actor ||
+        bot_word(grenades, 0xd98) || *(const float *)(grenades + 4) > 0.0f) return FALSE;
+
+    BotVector origin = {position->x, position->y + 1.35f, position->z, 1.0f};
+    float dx = chest->x - origin.x, dz = chest->z - origin.z;
+    float distance = hypotf(dx, dz), height = chest->y - origin.y;
+    float tick = *(const float *)0x0069d644;
+    if (distance < 10.0f || distance > 18.0f || fabsf(height) > 2.25f ||
+        !(tick >= 0.004f && tick <= 0.06f)) return FALSE;
+
+    /* The engine launches at about 25 units per second and subtracts 0.3
+     * vertical velocity per update. Allow for drag when estimating travel time. */
+    float flight = distance / 23.0f;
+    float drop = 0.15f / tick * flight * flight;
+    float rise = height + drop;
+    if (rise > distance * 0.5f) return FALSE;
+    BotVector previous = origin;
+    for (unsigned step = 1; step <= 5; ++step) {
+        float fraction = step * 0.2f;
+        BotVector point = {origin.x + dx * fraction, origin.y + (rise - drop * fraction) * fraction,
+                           origin.z + dz * fraction, 1.0f};
+        if (!bot_visible(world, &previous, &point, actor + 4, step == 5 ? opponent + 4 : NULL)) return FALSE;
+        previous = point;
+    }
+
+    float inverse_length = 1.0f / hypotf(distance, rise);
+    BotVector forward = {dx * inverse_length, rise * inverse_length, dz * inverse_length, 0.0f};
+    BotVector right = {dz / distance, 0.0f, -dx / distance, 0.0f};
+    BotVector up = {right.z * forward.y, right.x * forward.z - right.z * forward.x,
+                    -right.x * forward.y, 0.0f};
+    _Alignas(16) BotShotTransform transform = {right, up, forward, origin};
+    ((GrenadeLaunch)0x0049f4a0)(grenades, &transform);
+    if (!bot_word(grenades, 0xd98)) return FALSE;
+    /* The projectile routine is shared with replicated throws and leaves ammo to its caller. */
+    DWORD ammo = bot_word(actor, 0x1b8) - 1;
+    *(DWORD *)(actor + 0x1b8) = ammo;
+    bot->last_grenade = bot->last_shot = now;
+    bot->autogun_rounds = 0;
+    logf_("bot %u: threw grenade at %.2f %.2f %.2f, %lu remaining", slot, chest->x, chest->y, chest->z, ammo);
+    return TRUE;
+}
+
 static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned char *motion, const BotVector *position,
                        const unsigned char *opponent, const void *world, DWORD now, BOOL moving) {
     const BotVector *player = opponent ? (const BotVector *)bot_pointer(opponent, 0x44) : NULL;
@@ -1337,6 +1388,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     const BotDifficultyProfile *difficulty = &bot_match_profile;
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;
+    if (bot_try_grenade(bot, slot, actor, motion, weapon, world, position, opponent, &chest, now)) return;
     if (!moving && !bot->roaming && !bot->autogun_rounds && !bot->strafe_started &&
         bot_plan_strafe(bot, slot, world, actor + 4, position, player, now, TRUE)) return;
     if (bot->strafe_started && now - bot->strafe_started < 100) return;
