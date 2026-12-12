@@ -26,7 +26,7 @@ def main():
         }
 
     with ZipFile(args.output, "w", ZIP_DEFLATED) as package:
-        package.write(args.plugin, "fw_mp.asi")
+        package.write(args.plugin, "fw_mp_bots.asi")
         for name, contents in wrapper_files.items():
             package.writestr(name, contents)
         for name in ("dxwrapper.ini", "Play FireWarriorBot.bat", "README.txt"):

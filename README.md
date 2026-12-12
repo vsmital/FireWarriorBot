@@ -12,20 +12,25 @@ with dxwrapper by Elisha Riedlinger to load its multiplayer plugin.
 Bot matches run locally in a regular Fire Warrior game instance.
 Dedicated servers and remote players are unsupported in bot mode.
 
-A clean Steam installation is enough. The ZIP includes `fw_mp.asi`,
+A clean Steam installation is enough. New ZIP builds include `fw_mp_bots.asi`,
 the dxwrapper loader, `fw_bots.ini`, and `Play FireWarriorBot.bat`.
 
 1. Download the `FireWarriorBot.zip` asset from [GitHub Releases](https://github.com/vsmital/FireWarriorBot/releases).
 2. In Steam, open the game's **Manage** menu and select **Browse local files**.
-   Extract the ZIP contents directly into that folder so `fw_mp.asi`
+   Extract the ZIP contents directly into that folder so `fw_mp_bots.asi`
    and `Play FireWarriorBot.bat` sit next to `FireWarrior.exe`.
 3. With Steam running, double-click `Play FireWarriorBot.bat`.
    The host lobby can take a moment to show **Launch**. Wait for it to
    appear, then select it to start the match.
 
-If you installed the original multiplayer patch earlier, replace its
-`fw_mp.asi` with the one from the ZIP. When extracting over an existing
-installation, skip `fw_bots.ini` to retain your difficulty settings.
+If you have the original multiplayer patch or FireWarriorBot v0.5.0,
+rename the previous `fw_mp.asi` to `fw_mp.asi.disabled`. You can keep
+that backup beside `fw_mp_bots.asi`. dxwrapper loads both files if both
+end in `.asi`, including files in the game's `scripts` and `plugins`
+folders. The launcher checks those locations for the previous plugin.
+
+When extracting over an existing installation, skip `fw_bots.ini`
+to retain your difficulty settings.
 If you use dxwrapper for another mod, also skip `d3d9.dll`,
 `dxwrapper.dll`, and `dxwrapper.ini`. In your existing `dxwrapper.ini`,
 set `LoadPlugins=1` and `LoadFromScriptsOnly=0` under `[Plugins]`.

@@ -5,8 +5,9 @@ Build (any OS, needs Python):
 Offline bots
   Extract FireWarriorBot.zip from GitHub Releases next to FireWarrior.exe
   and open Play FireWarriorBot.bat to start the host lobby.
-  To test a local build, copy fw_mp_bots.asi into that installation as
-  fw_mp.asi. You can also start from that directory with:
+  To test a local build, copy fw_mp_bots.asi into that installation.
+  Rename any previous fw_mp.asi to fw_mp.asi.disabled, including copies
+  under scripts or plugins. You can also start from that directory with:
     FireWarrior.exe -host -room FWBotTest -fwbot -mplog
   Existing launch shortcuts can still use -fwbot-test.
   In the host lobby, press F6 to cycle through 0 to 7 bots. The default is 2.
