@@ -1305,6 +1305,23 @@ static BOOL bot_try_grenade(Bot *bot, unsigned slot, unsigned char *actor, const
     return TRUE;
 }
 
+static BOOL bot_rocket_clear(unsigned slot, const void *world, const void *ignore,
+                             const BotVector *origin, const BotVector *forward, const BotVector *impact) {
+    const float clearance = 12.0f;
+    BotVector clear_point = {origin->x + clearance * forward->x, origin->y + clearance * forward->y,
+                             origin->z + clearance * forward->z, 1.0f};
+    if (!bot_visible(world, origin, &clear_point, ignore, NULL)) return FALSE;
+    if (!bot_team_match) return TRUE;
+
+    for (unsigned ally = 0; ally <= BOT_COUNT; ++ally) {
+        if (ally == slot || bot_teams[ally] != bot_teams[slot] || !bot_alive(bot_participants[ally])) continue;
+        const BotVector *point = (const BotVector *)bot_pointer(bot_participants[ally], 0x44);
+        if (point && hypotf(bot_ground_distance(impact, point), impact->y - point->y - 1.15f) < clearance)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned char *motion, const BotVector *position,
                        const unsigned char *opponent, const void *world, DWORD now, BOOL moving) {
     const BotVector *player = opponent ? (const BotVector *)bot_pointer(opponent, 0x44) : NULL;
@@ -1314,6 +1331,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     DWORD vtable = bot_word(weapon, 0);
     BOOL shotgun = vtable == 0x006804bc;
     BOOL bolter = vtable == 0x0067f794;
+    BOOL rocket = vtable == 0x006802dc;
     DWORD fire = 0;
     unsigned primary_interval_offset = 0x80; /* Pulse weapons and Bolter */
     const char *weapon_name;
@@ -1339,6 +1357,11 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         case 0x0067f794:
             fire = 0x004a3d20;
             weapon_name = "Bolter";
+            break;
+        case 0x006802dc:
+            fire = 0x004aa930;
+            weapon_name = "Rocket Launcher";
+            primary_interval_offset = 0x88;
             break;
         case 0x0067f5a4:
             fire = 0x004a2b40;
@@ -1382,11 +1405,11 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
 
     DWORD shot_interval = 850;
-    if (bot->burst_rounds || shotgun || bolter) {
+    if (bot->burst_rounds || shotgun || bolter || rocket) {
         const unsigned char *properties = bot_pointer(weapon, 0x1b8);
         float primary_interval = properties ? *(const float *)(properties + primary_interval_offset) : 0.0f;
-        if (shotgun || bolter) {
-            if (primary_interval > 0.85f && primary_interval <= 3.0f)
+        if (shotgun || bolter || rocket) {
+            if (primary_interval > 0.85f && primary_interval <= 8.0f)
                 shot_interval = (DWORD)ceilf(primary_interval * 1000.0f);
         } else {
             shot_interval = primary_interval >= 0.025f && primary_interval <= 0.85f ?
@@ -1431,10 +1454,10 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     if (now - bot->clear_since < difficulty->reaction_ms) return;
     if (bot_try_grenade(bot, slot, actor, motion, weapon, world, position, opponent, &chest, now)) return;
     if (shotgun && range_squared > bot_shotgun_max_range * bot_shotgun_max_range) return;
+    if (rocket && range_squared < bot_rocket_min_range * bot_rocket_min_range) return;
     if (!moving && !bot->roaming && !bot->burst_rounds && !bot->strafe_started &&
         bot_plan_strafe(bot, slot, world, actor + 4, position, player, now, TRUE)) return;
     if (bot->strafe_started && now - bot->strafe_started < 100) return;
-    bot->last_shot = now;
     if (!moving) {
         *(float *)(motion + 0x59c) = atan2f(dx, dz);
         *(float *)(motion + 0x5a0) = -atan2f(dy, sqrtf(ground_distance_squared));
@@ -1462,6 +1485,8 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
                     -right.x * forward.y, 0.0f};
     _Alignas(16) BotShotTransform transform = {right, up, forward, origin};
 
+    if (rocket && !bot_rocket_clear(slot, world, actor + 4, &origin, &forward, &chest)) return;
+    bot->last_shot = now;
     BOOL alternate_fire = ammo >= 2 && ((shotgun && range_squared <= 8.0f * 8.0f) ||
                           (bolter && !bot->burst_rounds && range_squared >= 18.0f * 18.0f));
     /* Native follow-up shots and shotgun pellets use the stored transform. */
@@ -1477,7 +1502,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         } else if (shotgun) {
             *(DWORD *)(weapon + 0x138) = 0x101;
             *(float *)(weapon + 0x188) = 0.0f;
-        } else if (!bolter) {
+        } else if (!bolter && !rocket) {
             if (!bot->burst_rounds) {
                 float sample = bot_aim_sample(bot);
                 unsigned rounds;
