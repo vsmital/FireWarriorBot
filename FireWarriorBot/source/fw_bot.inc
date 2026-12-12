@@ -1358,7 +1358,8 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     float dy = player->y - position->y;
     float dz = player->z - position->z;
     float ground_distance_squared = dx * dx + dz * dz;
-    if (!(ground_distance_squared > 0.25f && ground_distance_squared + dy * dy < 35.0f * 35.0f)) {
+    float range_squared = ground_distance_squared + dy * dy;
+    if (!(ground_distance_squared > 0.25f && range_squared < 35.0f * 35.0f)) {
         bot->autogun_rounds = 0;
         bot->clear_since = 0;
         return;
@@ -1383,8 +1384,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
     if (bot->shot_blocked) logf_("bot %u: reacquired firing line", slot);
     bot->shot_blocked = FALSE;
-    if (bot_switch_for_range(bot, slot, actor, weapon, weapon_slot,
-                             ground_distance_squared + dy * dy, now)) return;
+    if (bot_switch_for_range(bot, slot, actor, weapon, weapon_slot, range_squared, now)) return;
     const BotDifficultyProfile *difficulty = &bot_match_profile;
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;
@@ -1403,7 +1403,6 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     float horizontal = sqrtf(dx * dx + dz * dz);
     if (!(horizontal > 0.1f)) return;
     if (difficulty->spread_at_30 > 0.0f) {
-        if (!bot->aim_random) bot->aim_random = (bot->started ^ (slot * 0x9e3779b9u)) | 1;
         float angle = bot_aim_sample(bot) * 6.28318531f;
         float spread = difficulty->spread_at_30 * (horizontal / 30.0f) * sqrtf(bot_aim_sample(bot));
         float lateral = spread * cosf(angle);
@@ -1424,7 +1423,15 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     ((WeaponFire)fire)(weapon, &transform, 0);
     DWORD remaining_ammo = bot_word(weapon, 0x144);
     if (vtable == 0x0067f5a4 && remaining_ammo < ammo) {
-        if (!bot->autogun_rounds) bot->autogun_rounds = 5;
+        if (!bot->autogun_rounds) {
+            float sample = bot_aim_sample(bot);
+            unsigned rounds;
+            if (range_squared <= 11.0f * 11.0f) rounds = 3 + (unsigned)(sample * 3);
+            else if (range_squared < 22.0f * 22.0f) rounds = 2 + (unsigned)(sample * 3);
+            else rounds = 1 + (unsigned)(sample * 2);
+            bot->autogun_rounds = rounds < ammo ? rounds : ammo;
+            logf_("bot %u: Autogun burst, %u rounds at %.2f units", slot, bot->autogun_rounds, sqrtf(range_squared));
+        }
         --bot->autogun_rounds;
     }
     logf_("bot %u: fired at slot %u at %.2f %.2f %.2f, ammo %lu -> %lu", slot,
@@ -1541,6 +1548,7 @@ static void bot_tick_slot(unsigned slot, unsigned char *actor, unsigned char *se
         DWORD character = bot_team_match ? bot_word(host, 0x140) : deathmatch_characters[slot - 1];
         bot_spawn_actor(actor, character, &spawn_position, &rotation);
         *bot = (Bot){.started = now, .last_update = now, .last_plan = now, .target_slot = slot,
+                     .aim_random = (now ^ (slot * 0x9e3779b9u)) | 1,
                      .last_respawn = spawn,
                      .last_health = bot_word(actor, 0x1a8)};
         bot->spawn_failed = controller[0x118] != 1 || !bot->last_health;
