@@ -1312,6 +1312,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     unsigned char *weapon = weapon_slot < 5 ? bot_pointer(actor, 0x174 + 4 * weapon_slot) : NULL;
     if (!weapon || bot_pointer(weapon, 0x124) != actor) return;
     DWORD vtable = bot_word(weapon, 0);
+    BOOL shotgun = vtable == 0x006804bc;
     DWORD fire = 0;
     unsigned primary_interval_offset = 0x80; /* Pulse weapons */
     const char *weapon_name;
@@ -1329,6 +1330,11 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
             weapon_name = "Lasgun";
             primary_interval_offset = 0x78;
             break;
+        case 0x006804bc:
+            fire = 0x004ab9e0;
+            weapon_name = "Shotgun";
+            primary_interval_offset = 0x40;
+            break;
         case 0x0067f5a4:
             fire = 0x004a2b40;
             weapon_name = "Autogun";
@@ -1344,11 +1350,14 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         bot->burst_rounds = 0;
     }
     if (!fire || bot_word((const void *)vtable, 0x34) != fire) return;
+    DWORD state = bot_word(weapon, 0x138);
+    /* Finish the pump or shell reload before trying to fire again. */
+    if (shotgun && (state == 3 || state >= 0x100)) return;
     DWORD ammo = bot_word(weapon, 0x144);
     if (!ammo) {
         bot->burst_rounds = 0;
         if (bot_switch_empty_weapon(bot, slot, actor, weapon, weapon_slot, now)) return;
-        if (bot_word(weapon, 0x138) != 3 && (!bot->reload_started || now - bot->reload_started >= 4000)) {
+        if (state != 3 && (!bot->reload_started || now - bot->reload_started >= 4000)) {
             bot->reload_started = now;
             ((WeaponReload)0x0049aed0)(weapon);
             logf_("bot %u: requested reload for empty magazine, state=%lu", slot, bot_word(weapon, 0x138));
@@ -1366,11 +1375,16 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     }
 
     DWORD shot_interval = 850;
-    if (bot->burst_rounds) {
+    if (bot->burst_rounds || shotgun) {
         const unsigned char *properties = bot_pointer(weapon, 0x1b8);
         float primary_interval = properties ? *(const float *)(properties + primary_interval_offset) : 0.0f;
-        shot_interval = primary_interval >= 0.025f && primary_interval <= 0.85f ?
-                        (DWORD)ceilf(primary_interval * 1000.0f) : 120;
+        if (shotgun) {
+            if (primary_interval > 0.85f && primary_interval <= 3.0f)
+                shot_interval = (DWORD)ceilf(primary_interval * 1000.0f);
+        } else {
+            shot_interval = primary_interval >= 0.025f && primary_interval <= 0.85f ?
+                            (DWORD)ceilf(primary_interval * 1000.0f) : 120;
+        }
     }
     if (now - bot->last_shot < shot_interval) return;
 
@@ -1409,6 +1423,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     if (!bot->clear_since) bot->clear_since = now;
     if (now - bot->clear_since < difficulty->reaction_ms) return;
     if (bot_try_grenade(bot, slot, actor, motion, weapon, world, position, opponent, &chest, now)) return;
+    if (shotgun && range_squared > bot_shotgun_max_range * bot_shotgun_max_range) return;
     if (!moving && !bot->roaming && !bot->burst_rounds && !bot->strafe_started &&
         bot_plan_strafe(bot, slot, world, actor + 4, position, player, now, TRUE)) return;
     if (bot->strafe_started && now - bot->strafe_started < 100) return;
@@ -1440,9 +1455,14 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
                     -right.x * forward.y, 0.0f};
     _Alignas(16) BotShotTransform transform = {right, up, forward, origin};
 
+    /* The shotgun emits its queued pellets from the stored transform on weapon updates. */
+    if (shotgun) memcpy(weapon + 0x9c, &transform, sizeof(transform));
     ((WeaponFire)fire)(weapon, &transform, 0);
     DWORD remaining_ammo = bot_word(weapon, 0x144);
-    if (remaining_ammo < ammo) {
+    if (shotgun && remaining_ammo < ammo) {
+        *(DWORD *)(weapon + 0x138) = 0x101;
+        *(float *)(weapon + 0x188) = 0.0f;
+    } else if (remaining_ammo < ammo) {
         if (!bot->burst_rounds) {
             float sample = bot_aim_sample(bot);
             unsigned rounds;
