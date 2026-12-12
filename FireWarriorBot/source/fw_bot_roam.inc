@@ -62,6 +62,7 @@ static DWORD bot_weapon_kind(const unsigned char *weapon) {
         case 0x0067f794: return 0x6d; /* Imperial Bolter */
         case 0x006802dc: return 0x71; /* Rocket Launcher */
         case 0x00680694: return 0x6a; /* Imperial Sniper Rifle */
+        case 0x00681014: return 0x67; /* Tau Rail Rifle */
         case 0x00680c44: return 0x66; /* Pulse Carbine */
         case 0x00680e3c: return 0x65; /* Pulse Rifle */
         default: return 0;
@@ -114,6 +115,8 @@ static BOOL bot_switch_for_range(Bot *bot, unsigned slot, unsigned char *actor,
     const unsigned char *backup = bot_pointer(actor, 0x174 + 4 * (1 - equipped));
     DWORD current = bot_weapon_kind(weapon), alternate = bot_weapon_kind(backup);
     if (!alternate || !bot_word(backup, 0x144)) return FALSE;
+    BOOL current_precision_rifle = current == 0x6a || current == 0x67;
+    BOOL alternate_precision_rifle = alternate == 0x6a || alternate == 0x67;
     if (current == 0x71) {
         if (range_squared >= bot_rocket_min_range * bot_rocket_min_range) return FALSE;
     } else if (alternate == 0x71) {
@@ -122,9 +125,9 @@ static BOOL bot_switch_for_range(Bot *bot, unsigned slot, unsigned char *actor,
         if (range_squared <= bot_shotgun_max_range * bot_shotgun_max_range) return FALSE;
     } else if (alternate == 0x6c) {
         if (range_squared > 9.0f * 9.0f) return FALSE;
-    } else if (current == 0x6a) {
-        if (range_squared >= 15.0f * 15.0f) return FALSE;
-    } else if (alternate == 0x6a) {
+    } else if (current_precision_rifle) {
+        if (alternate_precision_rifle || range_squared >= 15.0f * 15.0f) return FALSE;
+    } else if (alternate_precision_rifle) {
         if (range_squared < 22.0f * 22.0f) return FALSE;
     } else if (current == 0x6d || alternate == 0x6d) {
         /* Prefer a loaded Bolter over the general-purpose backup. */
@@ -230,7 +233,7 @@ static void bot_nav_find_pickups(const void *world, const void *ignore) {
             if (object[0x128]) continue; /* Temporary dropped weapons can be freed. */
             kind = bot_word(object, 0x158);
             if (kind != 0x71 && kind != 0x6d && kind != 0x6c && kind != 0x6b && kind != 0x6a && kind != 0x69 &&
-                kind != 0x66 && kind != 0x65) continue;
+                kind != 0x67 && kind != 0x66 && kind != 0x65) continue;
         } else if (vtable == 0x00681994 && !bot_team_match) {
             kind = BOT_PICKUP_GRENADE;
         } else if (vtable != 0x00681b04) continue;
@@ -255,7 +258,7 @@ static float bot_nav_pickup_need(const BotNavPickup *item, const unsigned char *
     DWORD reserve = bot_ammo_reserve(actor, item->kind);
     if (item->kind == bot_weapon_kind(primary) || item->kind == bot_weapon_kind(secondary)) {
         DWORD reserve_threshold = item->kind == 0x71 ? 4 :
-                                  item->kind == 0x6a || item->kind == 0x6c ? 12 : 40;
+                                  item->kind == 0x67 || item->kind == 0x6a || item->kind == 0x6c ? 12 : 40;
         return reserve < reserve_threshold ? 83.0f - reserve * 0.3f : 0.0f;
     }
     return primary && !secondary ? 70.0f : 0.0f;

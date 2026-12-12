@@ -1329,10 +1329,15 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
     unsigned char *weapon = weapon_slot < 5 ? bot_pointer(actor, 0x174 + 4 * weapon_slot) : NULL;
     if (!weapon || bot_pointer(weapon, 0x124) != actor) return;
     DWORD vtable = bot_word(weapon, 0);
+    /* A pending switch uses a real slot. The engine clears it to -1 once equipped. */
+    if (vtable == 0x00681014) {
+        DWORD pending_slot = bot_word(actor, 0x184);
+        if (pending_slot < 5 && pending_slot != weapon_slot) return;
+    }
     BOOL shotgun = vtable == 0x006804bc;
     BOOL bolter = vtable == 0x0067f794;
     BOOL rocket = vtable == 0x006802dc;
-    BOOL single_round = shotgun || bolter || rocket || vtable == 0x00680694;
+    BOOL single_round = shotgun || bolter || rocket || vtable == 0x00680694 || vtable == 0x00681014;
     DWORD fire = 0;
     unsigned primary_interval_offset = 0x80;
     const char *weapon_name;
@@ -1367,6 +1372,11 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         case 0x00680694:
             fire = 0x004acdb0;
             weapon_name = "Sniper Rifle";
+            break;
+        case 0x00681014:
+            fire = 0x004b29e0;
+            weapon_name = "Rail Rifle";
+            primary_interval_offset = 0x40;
             break;
         case 0x0067f5a4:
             fire = 0x004a2b40;
