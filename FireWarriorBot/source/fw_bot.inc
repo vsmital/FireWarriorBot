@@ -1324,6 +1324,11 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
             fire = 0x004b12d0;
             weapon_name = "Pulse Rifle";
             break;
+        case 0x0067f96c:
+            fire = 0x004a4f50;
+            weapon_name = "Lasgun";
+            primary_interval_offset = 0x78;
+            break;
         case 0x0067f5a4:
             fire = 0x004a2b40;
             weapon_name = "Autogun";
@@ -1441,7 +1446,7 @@ static void bot_engage(Bot *bot, unsigned slot, unsigned char *actor, unsigned c
         if (!bot->burst_rounds) {
             float sample = bot_aim_sample(bot);
             unsigned rounds;
-            if (range_squared <= 11.0f * 11.0f) rounds = 3 + (unsigned)(sample * 3);
+            if (range_squared <= 11.0f * 11.0f) rounds = 5 + (unsigned)(sample * 4);
             else if (range_squared < 22.0f * 22.0f) rounds = 2 + (unsigned)(sample * 3);
             else rounds = 1 + (unsigned)(sample * 2);
             bot->burst_rounds = rounds < ammo ? rounds : ammo;

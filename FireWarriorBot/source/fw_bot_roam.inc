@@ -55,6 +55,7 @@ static DWORD bot_weapon_kind(const unsigned char *weapon) {
     if (!weapon) return 0;
     switch (bot_word(weapon, 0)) {
         case 0x0067f5a4: return 0x6b; /* Autogun */
+        case 0x0067f96c: return 0x69; /* Imperial Lasgun */
         case 0x00680c44: return 0x66; /* Pulse Carbine */
         case 0x00680e3c: return 0x65; /* Pulse Rifle */
         default: return 0;
@@ -107,7 +108,7 @@ static BOOL bot_switch_for_range(Bot *bot, unsigned slot, unsigned char *actor,
     const unsigned char *backup = bot_pointer(actor, 0x174 + 4 * (1 - equipped));
     DWORD current = bot_weapon_kind(weapon), alternate = bot_weapon_kind(backup);
     if (!alternate || !bot_word(backup, 0x144)) return FALSE;
-    /* The supported weapon IDs are ordered Rifle, Carbine, Autogun.
+    /* The supported weapon IDs are ordered Rifle, Carbine, Lasgun, Autogun.
      * Prefer the first at long range and the last up close. */
     if (range_squared <= 11.0f * 11.0f ? alternate <= current : alternate >= current) return FALSE;
     return bot_try_weapon_switch(bot, slot, actor, equipped, alternate, now);
@@ -205,7 +206,7 @@ static void bot_nav_find_pickups(const void *world, const void *ignore) {
         if (vtable == 0x00681c94) {
             if (object[0x128]) continue; /* Temporary dropped weapons can be freed. */
             kind = bot_word(object, 0x158);
-            if (kind != 0x6b && kind != 0x66 && kind != 0x65) continue;
+            if (kind != 0x6b && kind != 0x69 && kind != 0x66 && kind != 0x65) continue;
         } else if (vtable == 0x00681994 && !bot_team_match) {
             kind = BOT_PICKUP_GRENADE;
         } else if (vtable != 0x00681b04) continue;
