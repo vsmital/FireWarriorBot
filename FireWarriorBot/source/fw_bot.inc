@@ -622,15 +622,22 @@ static BOOL bot_unsafe_nav_floor(const BotVector *point) {
 }
 
 static BOOL bot_crosses_prisoners_corner(const BotVector *from, const BotVector *to) {
-    /* Raised trim and the slanted wall pinch this lower passage. Keep the
-     * approaches usable so a bot inside the corner can turn back. */
-    const float crossing_z = 55.35f;
+    /* Trim and angled walls pinch both lower passages. Keep the approaches
+     * usable so a bot already at either corner can turn back. */
     if (!bot_ctf_match || strcmp(bot_match_map, "M_CTF1") ||
-        fabsf(from->y + 6.02f) > 0.55f || fabsf(to->y + 6.02f) > 0.55f ||
-        (from->z < crossing_z) == (to->z < crossing_z)) return FALSE;
-    float fraction = (crossing_z - from->z) / (to->z - from->z);
-    float x = from->x + (to->x - from->x) * fraction;
-    return x >= 61.65f && x <= 63.45f;
+        fabsf(from->y + 6.02f) > 0.55f || fabsf(to->y + 6.02f) > 0.55f) return FALSE;
+    static const struct { float z, min_x, max_x; } crossings[] = {
+        {10.08f, 3.35f, 5.35f},
+        {55.35f, 61.65f, 63.45f},
+    };
+    for (unsigned i = 0; i < sizeof(crossings) / sizeof(*crossings); ++i) {
+        float z = crossings[i].z;
+        if ((from->z < z) == (to->z < z)) continue;
+        float fraction = (z - from->z) / (to->z - from->z);
+        float x = from->x + (to->x - from->x) * fraction;
+        if (x >= crossings[i].min_x && x <= crossings[i].max_x) return TRUE;
+    }
+    return FALSE;
 }
 
 /* Check both sides of the route and sample its floor so a line through
