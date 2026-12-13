@@ -621,6 +621,18 @@ static BOOL bot_unsafe_nav_floor(const BotVector *point) {
             point->y > -5.94f && point->y < -5.75f);
 }
 
+static BOOL bot_crosses_prisoners_corner(const BotVector *from, const BotVector *to) {
+    /* Raised trim and the slanted wall pinch this lower passage. Keep the
+     * approaches usable so a bot inside the corner can turn back. */
+    const float crossing_z = 55.35f;
+    if (!bot_ctf_match || strcmp(bot_match_map, "M_CTF1") ||
+        fabsf(from->y + 6.02f) > 0.55f || fabsf(to->y + 6.02f) > 0.55f ||
+        (from->z < crossing_z) == (to->z < crossing_z)) return FALSE;
+    float fraction = (crossing_z - from->z) / (to->z - from->z);
+    float x = from->x + (to->x - from->x) * fraction;
+    return x >= 61.65f && x <= 63.45f;
+}
+
 /* Check both sides of the route and sample its floor so a line through
  * open air, a railing or a ledge does not count as a walkable segment. */
 static BOOL bot_walkable_segment(const void *world, const void *ignore,
@@ -629,7 +641,7 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float rise = to->y - from->y;
     float max_rise = host_route ? fminf(5.0f, distance * 0.72f) : fminf(2.0f, distance * 0.4f);
     if (distance < 0.65f || distance > 12.0f || fabsf(rise) > max_rise) return FALSE;
-    if (bot_crosses_intervention_obstruction(from, to)) return FALSE;
+    if (bot_crosses_intervention_obstruction(from, to) || bot_crosses_prisoners_corner(from, to)) return FALSE;
     float dx = (to->x - from->x) / distance;
     float dz = (to->z - from->z) / distance;
     float length = hypotf(distance, rise);
