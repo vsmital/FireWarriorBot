@@ -291,10 +291,10 @@ static void __attribute__((thiscall)) bot_draw_lobby(void *screen) {
     if (font && width >= 480 && height >= 320) {
         const wchar_t count[] = {L'0' + bot_lobby_count, L'\0'};
         const wchar_t *const rows[][3] = {
-            {L"Difficulty:", bot_difficulties[bot_lobby_difficulty].label, L"F5"},
-            {L"Bots:", count, L"F6"},
+            {L"Bot skill:", bot_difficulties[bot_lobby_difficulty].label, L"F5"},
+            {L"Bot count:", count, L"F6"},
         };
-        const SHORT columns[] = {width - 188, width - 108, width - 42, width - 16};
+        const SHORT columns[] = {width - 200, width - 108, width - 42, width - 16};
         const SHORT end_position[] = {width - 401, height - 34};
         DrawTextLine draw = (DrawTextLine)0x005d4650;
         for (int row = 0; row < 2; ++row) {
