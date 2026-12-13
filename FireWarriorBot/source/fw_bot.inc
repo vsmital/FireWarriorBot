@@ -153,8 +153,8 @@ static BOOL bot_match_active(void) {
 }
 
 static void __stdcall bot_dispatch_taunt(void *taunt, unsigned key_index) {
-    /* The native table starts at F1. Reserve F8 and F9 in offline bot matches. */
-    if (bot_match_active() && (key_index == 7 || key_index == 8)) return;
+    /* The native table starts at F1. Reserve F7 through F9 in offline bot matches. */
+    if (bot_match_active() && key_index >= 6 && key_index <= 8) return;
     ((void (__stdcall *)(void *, unsigned))0x004c1c10)(taunt, key_index);
 }
 
