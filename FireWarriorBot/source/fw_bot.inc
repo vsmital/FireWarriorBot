@@ -86,7 +86,8 @@ typedef struct {
     WORD nodes[BOT_NAV_ROUTE_LENGTH];
     WORD last_goal;
     unsigned next, count, pickup, passed_pickup;
-    DWORD step_started, retry_at, random;
+    DWORD step_progress_at, retry_at, random;
+    float best_step_distance;
     BotVector objective;
     BOOL has_objective;
 } BotRoam;
