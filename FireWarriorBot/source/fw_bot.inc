@@ -40,9 +40,9 @@ typedef struct {
 } BotDifficultyProfile;
 
 static const BotDifficultyProfile bot_difficulties[BOT_DIFFICULTY_COUNT] = {
-    [BOT_DIFFICULTY_EASY] = {"Easy", L"Difficulty: Easy    F5", 1100, 3.2f},
-    [BOT_DIFFICULTY_NORMAL] = {"Normal", L"Difficulty: Normal    F5", 350, 0.95f},
-    [BOT_DIFFICULTY_HARD] = {"Hard", L"Difficulty: Hard    F5", 0, 0.0f},
+    [BOT_DIFFICULTY_EASY] = {"Easy", L"Easy", 1100, 3.2f},
+    [BOT_DIFFICULTY_NORMAL] = {"Normal", L"Normal", 350, 0.95f},
+    [BOT_DIFFICULTY_HARD] = {"Hard", L"Hard", 0, 0.0f},
 };
 
 static unsigned char *bot_participants[BOT_COUNT + 1];
@@ -285,20 +285,25 @@ static void __attribute__((thiscall)) bot_draw_lobby(void *screen) {
         bot_lobby_difficulty = (bot_lobby_difficulty + 1) % BOT_DIFFICULTY_COUNT;
         logf_("bot: lobby difficulty %s", bot_difficulties[bot_lobby_difficulty].name);
     }
-    static const wchar_t *const labels[] = {
-        L"Bots: 0    F6 Change", L"Bots: 1    F6 Change", L"Bots: 2    F6 Change", L"Bots: 3    F6 Change",
-        L"Bots: 4    F6 Change", L"Bots: 5    F6 Change", L"Bots: 6    F6 Change", L"Bots: 7    F6 Change",
-    };
     DWORD font = *(const DWORD *)0x007bea30;
     SHORT width = *(const SHORT *)0x0069d704;
     SHORT height = *(const SHORT *)0x0069d708;
     if (font && width >= 480 && height >= 320) {
-        const SHORT count_position[] = {width - 228, height - 34};
-        const SHORT difficulty_position[] = {width - 228, height - 56};
+        const wchar_t count[] = {L'0' + bot_lobby_count, L'\0'};
+        const wchar_t *const rows[][3] = {
+            {L"Difficulty:", bot_difficulties[bot_lobby_difficulty].label, L"F5"},
+            {L"Bots:", count, L"F6"},
+        };
+        const SHORT columns[] = {width - 188, width - 108, width - 42, width - 16};
         const SHORT end_position[] = {width - 401, height - 34};
         DrawTextLine draw = (DrawTextLine)0x005d4650;
-        draw(font, labels[bot_lobby_count], count_position, 212, 0x80e0e0e0, 1, 0, 1);
-        draw(font, bot_difficulties[bot_lobby_difficulty].label, difficulty_position, 212, 0x80e0e0e0, 1, 0, 1);
+        for (int row = 0; row < 2; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                const SHORT position[] = {columns[column], height - 56 + 22 * row};
+                draw(font, rows[row][column], position, columns[column + 1] - columns[column],
+                     0x80e0e0e0, 0, 0, 1);
+            }
+        }
         if (width >= 640) draw(font, L"F7 End Match", end_position, 163, 0x807f7f7f, 1, 0, 1);
     }
 }
