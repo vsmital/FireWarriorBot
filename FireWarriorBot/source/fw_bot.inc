@@ -640,6 +640,19 @@ static BOOL bot_crosses_prisoners_corner(const BotVector *from, const BotVector 
     return FALSE;
 }
 
+static BOOL bot_cuts_prisoners_spiral(const BotVector *from, const BotVector *to) {
+    /* On two turns of the east spiral, a diagonal can hit a stair riser
+     * near the inner edge. The ramp waypoints along z=12 clear both turns. */
+    const float riser_x = 83.55f;
+    if (!bot_ctf_match || strcmp(bot_match_map, "M_CTF1") ||
+        (from->x < riser_x) == (to->x < riser_x)) return FALSE;
+    float fraction = (riser_x - from->x) / (to->x - from->x);
+    float z = from->z + (to->z - from->z) * fraction;
+    if (z < 12.78f || z > 14.2f) return FALSE;
+    float y = from->y + (to->y - from->y) * fraction;
+    return fabsf(y + 18.34f) <= 0.65f || fabsf(y + 10.26f) <= 0.65f;
+}
+
 /* Check both sides of the route and sample its floor so a line through
  * open air, a railing or a ledge does not count as a walkable segment. */
 static BOOL bot_walkable_segment(const void *world, const void *ignore,
@@ -648,7 +661,8 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float rise = to->y - from->y;
     float max_rise = host_route ? fminf(5.0f, distance * 0.72f) : fminf(2.0f, distance * 0.4f);
     if (distance < 0.65f || distance > 12.0f || fabsf(rise) > max_rise) return FALSE;
-    if (bot_crosses_intervention_obstruction(from, to) || bot_crosses_prisoners_corner(from, to)) return FALSE;
+    if (bot_crosses_intervention_obstruction(from, to) || bot_crosses_prisoners_corner(from, to) ||
+        bot_cuts_prisoners_spiral(from, to)) return FALSE;
     float dx = (to->x - from->x) / distance;
     float dz = (to->z - from->z) / distance;
     float length = hypotf(distance, rise);
