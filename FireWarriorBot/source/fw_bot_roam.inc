@@ -414,6 +414,11 @@ static void bot_nav_build(BotMap map, const unsigned char *mission, const void *
           layout->name, bot_nav_count, bot_nav_pickup_count, GetTickCount() - started);
 }
 
+static void bot_nav_begin_step(BotRoam *roam, DWORD now) {
+    roam->step_progress_at = now;
+    roam->best_step_distance = HUGE_VALF;
+}
+
 static BOOL bot_nav_route(Bot *bot, unsigned slot, const void *world, unsigned char *actor,
                           const BotVector *position, const BotVector *objective, DWORD now) {
     BotRoam *roam = &bot->roam;
@@ -492,7 +497,7 @@ static BOOL bot_nav_route(Bot *bot, unsigned slot, const void *world, unsigned c
         roam->nodes[i - 1] = goal;
         goal = parent[goal];
     }
-    roam->step_started = now;
+    bot_nav_begin_step(roam, now);
     const BotVector *dest = &bot_nav_nodes[roam->last_goal].point;
     logf_("bot %u: %s toward %.2f %.2f %.2f via %u points", slot,
           objective ? "routing for flag" : roam->pickup ? "seeking pickup" : "roaming",
@@ -539,6 +544,18 @@ static BOOL bot_nav_rejoin(Bot *bot, unsigned slot, const void *world, const voi
     return TRUE;
 }
 
+static BOOL bot_nav_step_stalled(BotRoam *roam, const BotVector *position, const BotVector *goal,
+                                 BOOL has_move, DWORD now) {
+    float distance = hypotf(bot_ground_distance(position, goal), position->y - goal->y);
+    if (distance + 0.4f < roam->best_step_distance) {
+        roam->best_step_distance = distance;
+        roam->step_progress_at = now;
+    }
+    /* A bot with a detour gets time to go around the obstacle. A bot with
+     * no movement goal can try another route sooner. */
+    return now - roam->step_progress_at >= (has_move ? 5000u : 1600u);
+}
+
 static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned char *actor,
                           const BotVector *position, const BotVector *objective, DWORD now) {
     BotRoam *roam = &bot->roam;
@@ -564,8 +581,14 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         return;
     }
     const BotNavPickup *item = roam->pickup ? &bot_nav_pickups[roam->pickup - 1] : NULL;
-    BOOL stalled_step = roam->count && now - roam->step_started >= 5000;
+    const BotVector *step = roam->next < roam->count ? &bot_nav_nodes[roam->nodes[roam->next]].point :
+                            item ? &item->point : objective;
+    BOOL stalled_step = roam->count && step &&
+                        bot_nav_step_stalled(roam, position, step, bot->has_goal, now);
     if (stalled_step || (item && !bot_nav_pickup_need(item, actor))) {
+        if (stalled_step)
+            logf_("bot %u: replanning after %lu ms without progress toward %.2f %.2f %.2f", slot,
+                  now - roam->step_progress_at, step->x, step->y, step->z);
         roam->passed_pickup = roam->pickup;
         roam->pickup = 0;
         item = NULL;
@@ -594,7 +617,7 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         const BotVector *point = &bot_nav_nodes[roam->nodes[roam->next]].point;
         if (bot_ground_distance(position, point) >= 1.0f || fabsf(position->y - point->y) >= 0.7f) break;
         bot->detour_started = bot->progress_checked = 0;
-        roam->step_started = now;
+        bot_nav_begin_step(roam, now);
         ++roam->next;
     }
     if (roam->next < roam->count) {
@@ -605,7 +628,7 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
             if (bot_recently_blocked(bot, position, point, now) || !bot_nav_walkable(world, ignore, position, point))
                 continue;
             roam->next = next;
-            roam->step_started = now;
+            bot_nav_begin_step(roam, now);
             bot->detour_started = bot->progress_checked = 0;
             break;
         }

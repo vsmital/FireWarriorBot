@@ -40,9 +40,9 @@ typedef struct {
 } BotDifficultyProfile;
 
 static const BotDifficultyProfile bot_difficulties[BOT_DIFFICULTY_COUNT] = {
-    [BOT_DIFFICULTY_EASY] = {"Easy", L"Difficulty: Easy    F5", 1100, 3.2f},
-    [BOT_DIFFICULTY_NORMAL] = {"Normal", L"Difficulty: Normal    F5", 350, 0.95f},
-    [BOT_DIFFICULTY_HARD] = {"Hard", L"Difficulty: Hard    F5", 0, 0.0f},
+    [BOT_DIFFICULTY_EASY] = {"Easy", L"Easy", 1100, 3.2f},
+    [BOT_DIFFICULTY_NORMAL] = {"Normal", L"Normal", 350, 0.95f},
+    [BOT_DIFFICULTY_HARD] = {"Hard", L"Hard", 0, 0.0f},
 };
 
 static unsigned char *bot_participants[BOT_COUNT + 1];
@@ -86,7 +86,8 @@ typedef struct {
     WORD nodes[BOT_NAV_ROUTE_LENGTH];
     WORD last_goal;
     unsigned next, count, pickup, passed_pickup;
-    DWORD step_started, retry_at, random;
+    DWORD step_progress_at, retry_at, random;
+    float best_step_distance;
     BotVector objective;
     BOOL has_objective;
 } BotRoam;
@@ -153,8 +154,8 @@ static BOOL bot_match_active(void) {
 }
 
 static void __stdcall bot_dispatch_taunt(void *taunt, unsigned key_index) {
-    /* The native table starts at F1. Reserve F8 and F9 in offline bot matches. */
-    if (bot_match_active() && (key_index == 7 || key_index == 8)) return;
+    /* The native table starts at F1. Reserve F7 through F9 in offline bot matches. */
+    if (bot_match_active() && key_index >= 6 && key_index <= 8) return;
     ((void (__stdcall *)(void *, unsigned))0x004c1c10)(taunt, key_index);
 }
 
@@ -285,20 +286,25 @@ static void __attribute__((thiscall)) bot_draw_lobby(void *screen) {
         bot_lobby_difficulty = (bot_lobby_difficulty + 1) % BOT_DIFFICULTY_COUNT;
         logf_("bot: lobby difficulty %s", bot_difficulties[bot_lobby_difficulty].name);
     }
-    static const wchar_t *const labels[] = {
-        L"Bots: 0    F6 Change", L"Bots: 1    F6 Change", L"Bots: 2    F6 Change", L"Bots: 3    F6 Change",
-        L"Bots: 4    F6 Change", L"Bots: 5    F6 Change", L"Bots: 6    F6 Change", L"Bots: 7    F6 Change",
-    };
     DWORD font = *(const DWORD *)0x007bea30;
     SHORT width = *(const SHORT *)0x0069d704;
     SHORT height = *(const SHORT *)0x0069d708;
     if (font && width >= 480 && height >= 320) {
-        const SHORT count_position[] = {width - 228, height - 34};
-        const SHORT difficulty_position[] = {width - 228, height - 56};
+        const wchar_t count[] = {L'0' + bot_lobby_count, L'\0'};
+        const wchar_t *const rows[][3] = {
+            {L"Bot skill:", bot_difficulties[bot_lobby_difficulty].label, L"F5"},
+            {L"Bot count:", count, L"F6"},
+        };
+        const SHORT columns[] = {width - 200, width - 108, width - 42, width - 16};
         const SHORT end_position[] = {width - 401, height - 34};
         DrawTextLine draw = (DrawTextLine)0x005d4650;
-        draw(font, labels[bot_lobby_count], count_position, 212, 0x80e0e0e0, 1, 0, 1);
-        draw(font, bot_difficulties[bot_lobby_difficulty].label, difficulty_position, 212, 0x80e0e0e0, 1, 0, 1);
+        for (int row = 0; row < 2; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                const SHORT position[] = {columns[column], height - 56 + 22 * row};
+                draw(font, rows[row][column], position, columns[column + 1] - columns[column],
+                     0x80e0e0e0, 0, 0, 1);
+            }
+        }
         if (width >= 640) draw(font, L"F7 End Match", end_position, 163, 0x807f7f7f, 1, 0, 1);
     }
 }
@@ -615,6 +621,39 @@ static BOOL bot_unsafe_nav_floor(const BotVector *point) {
             point->y > -5.94f && point->y < -5.75f);
 }
 
+static BOOL bot_crosses_prisoners_corner(const BotVector *from, const BotVector *to) {
+    /* Trim and angled walls pinch these lower passages. Keep the approaches
+     * usable so a bot already at a corner can turn back. */
+    if (!bot_ctf_match || strcmp(bot_match_map, "M_CTF1") ||
+        fabsf(from->y + 6.02f) > 0.55f || fabsf(to->y + 6.02f) > 0.55f) return FALSE;
+    static const struct { float z, min_x, max_x; } crossings[] = {
+        {10.08f, 3.35f, 5.35f},
+        {35.05f, 70.75f, 72.85f},
+        {55.35f, 61.65f, 63.45f},
+    };
+    for (unsigned i = 0; i < sizeof(crossings) / sizeof(*crossings); ++i) {
+        float z = crossings[i].z;
+        if ((from->z < z) == (to->z < z)) continue;
+        float fraction = (z - from->z) / (to->z - from->z);
+        float x = from->x + (to->x - from->x) * fraction;
+        if (x >= crossings[i].min_x && x <= crossings[i].max_x) return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL bot_cuts_prisoners_spiral(const BotVector *from, const BotVector *to) {
+    /* On two turns of the east spiral, a diagonal can hit a stair riser
+     * near the inner edge. The ramp waypoints along z=12 clear both turns. */
+    const float riser_x = 83.55f;
+    if (!bot_ctf_match || strcmp(bot_match_map, "M_CTF1") ||
+        (from->x < riser_x) == (to->x < riser_x)) return FALSE;
+    float fraction = (riser_x - from->x) / (to->x - from->x);
+    float z = from->z + (to->z - from->z) * fraction;
+    if (z < 12.78f || z > 14.2f) return FALSE;
+    float y = from->y + (to->y - from->y) * fraction;
+    return fabsf(y + 18.34f) <= 0.65f || fabsf(y + 10.26f) <= 0.65f;
+}
+
 /* Check both sides of the route and sample its floor so a line through
  * open air, a railing or a ledge does not count as a walkable segment. */
 static BOOL bot_walkable_segment(const void *world, const void *ignore,
@@ -623,7 +662,8 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float rise = to->y - from->y;
     float max_rise = host_route ? fminf(5.0f, distance * 0.72f) : fminf(2.0f, distance * 0.4f);
     if (distance < 0.65f || distance > 12.0f || fabsf(rise) > max_rise) return FALSE;
-    if (bot_crosses_intervention_obstruction(from, to)) return FALSE;
+    if (bot_crosses_intervention_obstruction(from, to) || bot_crosses_prisoners_corner(from, to) ||
+        bot_cuts_prisoners_spiral(from, to)) return FALSE;
     float dx = (to->x - from->x) / distance;
     float dz = (to->z - from->z) / distance;
     float length = hypotf(distance, rise);
