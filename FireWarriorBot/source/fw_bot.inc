@@ -622,12 +622,13 @@ static BOOL bot_unsafe_nav_floor(const BotVector *point) {
 }
 
 static BOOL bot_crosses_prisoners_corner(const BotVector *from, const BotVector *to) {
-    /* Trim and angled walls pinch both lower passages. Keep the approaches
-     * usable so a bot already at either corner can turn back. */
+    /* Trim and angled walls pinch these lower passages. Keep the approaches
+     * usable so a bot already at a corner can turn back. */
     if (!bot_ctf_match || strcmp(bot_match_map, "M_CTF1") ||
         fabsf(from->y + 6.02f) > 0.55f || fabsf(to->y + 6.02f) > 0.55f) return FALSE;
     static const struct { float z, min_x, max_x; } crossings[] = {
         {10.08f, 3.35f, 5.35f},
+        {35.05f, 70.75f, 72.85f},
         {55.35f, 61.65f, 63.45f},
     };
     for (unsigned i = 0; i < sizeof(crossings) / sizeof(*crossings); ++i) {
