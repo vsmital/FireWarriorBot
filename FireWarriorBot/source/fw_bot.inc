@@ -587,28 +587,46 @@ static BOOL bot_in_intervention_obstruction(const BotVector *point) {
            point->z >= intervention_min_z && point->z <= intervention_max_z;
 }
 
-static BOOL bot_crosses_intervention_obstruction(const BotVector *from, const BotVector *to) {
-    if (strcmp(bot_match_map, "M_DM3") || !bot_on_intervention_lower_floor(from) ||
-        !bot_on_intervention_lower_floor(to)) return FALSE;
-    /* A bot already in the strip can back away from the obstruction. */
-    if (bot_in_intervention_obstruction(from) &&
-        ((from->z >= 1.15f && to->z > intervention_max_z) ||
-         (from->z <= 0.0f && to->z < intervention_min_z))) return FALSE;
-
-    if (fmaxf(from->z, to->z) < intervention_min_z ||
-        fminf(from->z, to->z) > intervention_max_z) return FALSE;
+static BOOL bot_crosses_rectangle(const BotVector *from, const BotVector *to,
+                                  float min_x, float max_x, float min_z, float max_z) {
+    if (fmaxf(from->z, to->z) < min_z || fminf(from->z, to->z) > max_z) return FALSE;
     float enter = 0.0f, leave = 1.0f;
     float dz = to->z - from->z;
     if (dz != 0.0f) {
-        float at_min = (intervention_min_z - from->z) / dz;
-        float at_max = (intervention_max_z - from->z) / dz;
+        float at_min = (min_z - from->z) / dz;
+        float at_max = (max_z - from->z) / dz;
         enter = fmaxf(0.0f, fminf(at_min, at_max));
         leave = fminf(1.0f, fmaxf(at_min, at_max));
     }
     float dx = to->x - from->x;
     float enter_x = from->x + enter * dx, leave_x = from->x + leave * dx;
-    return fmaxf(enter_x, leave_x) >= intervention_min_x &&
-           fminf(enter_x, leave_x) <= intervention_max_x;
+    return fmaxf(enter_x, leave_x) >= min_x && fminf(enter_x, leave_x) <= max_x;
+}
+
+static BOOL bot_crosses_intervention_obstruction(const BotVector *from, const BotVector *to) {
+    if (strcmp(bot_match_map, "M_DM3") || !bot_on_intervention_lower_floor(from) ||
+        !bot_on_intervention_lower_floor(to)) return FALSE;
+    /* Leave room for an actor's body around the narrow west-side prop.
+     * An actor already on its east edge can still back away. */
+    if (!(from->x >= -12.02f && to->x > -11.50f) &&
+        bot_crosses_rectangle(from, to, -12.86f, -11.50f, -0.99f, 0.34f)) return TRUE;
+    /* A bot already in the strip can back away from the obstruction. */
+    if (bot_in_intervention_obstruction(from) &&
+        ((from->z >= 1.15f && to->z > intervention_max_z) ||
+         (from->z <= 0.0f && to->z < intervention_min_z))) return FALSE;
+    return bot_crosses_rectangle(from, to, intervention_min_x, intervention_max_x,
+                                 intervention_min_z, intervention_max_z);
+}
+
+static BOOL bot_cuts_divided_passage(const BotVector *from, const BotVector *to) {
+    if (strcmp(bot_match_map, "M_DM1") || fabsf(from->y + 1.43f) > 0.50f ||
+        fabsf(to->y + 1.43f) > 0.50f) return FALSE;
+    /* The sloped ceiling and the adjacent crate both catch actors along
+     * the lower passage. Keep the middle of the passage and retreats open. */
+    if (!(from->z >= 83.88f && to->z > 84.28f) &&
+        bot_crosses_rectangle(from, to, -33.55f, -28.80f, 82.75f, 84.28f)) return TRUE;
+    return !(from->x <= -29.22f && to->x < -29.53f && to->z <= 85.10f) &&
+           bot_crosses_rectangle(from, to, -29.53f, -27.82f, 84.85f, 85.95f);
 }
 
 static BOOL bot_unsafe_nav_floor(const BotVector *point) {
@@ -662,7 +680,8 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float rise = to->y - from->y;
     float max_rise = host_route ? fminf(5.0f, distance * 0.72f) : fminf(2.0f, distance * 0.4f);
     if (distance < 0.65f || distance > 12.0f || fabsf(rise) > max_rise) return FALSE;
-    if (bot_crosses_intervention_obstruction(from, to) || bot_crosses_prisoners_corner(from, to) ||
+    if (bot_crosses_intervention_obstruction(from, to) || bot_cuts_divided_passage(from, to) ||
+        bot_crosses_prisoners_corner(from, to) ||
         bot_cuts_prisoners_spiral(from, to)) return FALSE;
     float dx = (to->x - from->x) / distance;
     float dz = (to->z - from->z) / distance;
