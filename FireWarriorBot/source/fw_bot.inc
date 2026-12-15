@@ -572,6 +572,15 @@ static BOOL bot_on_oppression_ledge(const BotVector *point) {
            fabsf(point->z) < 22.0f && point->y > -2.85f && point->y < -1.7f;
 }
 
+static BOOL bot_on_intervention_ledge(const BotVector *point) {
+    /* The sloped trim beside the north corridor can catch a bot above
+     * the walkable floor. Keep the floor and the upper level available. */
+    return !strcmp(bot_match_map, "M_DM3") &&
+           point->x >= 7.1f && point->x <= 10.6f &&
+           point->z >= -45.4f && point->z <= -40.55f &&
+           point->y > -1.6f && point->y < 0.25f;
+}
+
 /* Intervention's low obstruction clears the side rays at waist height, but
  * the actor catches on it before reaching the edge visible to a low ray. */
 static const float intervention_min_x = 3.25f, intervention_max_x = 7.8f;
@@ -632,7 +641,7 @@ static BOOL bot_cuts_divided_passage(const BotVector *from, const BotVector *to)
 static BOOL bot_unsafe_nav_floor(const BotVector *point) {
     /* Prisoners has a thin collision lip above the lower spiral under the
      * red flag. Keep the lower floor and the adjacent walkway in the graph. */
-    return bot_on_oppression_ledge(point) ||
+    return bot_on_oppression_ledge(point) || bot_on_intervention_ledge(point) ||
            (!strcmp(bot_match_map, "M_DM3") && bot_in_intervention_obstruction(point)) ||
            (bot_ctf_match && !strcmp(bot_match_map, "M_CTF1") &&
             point->x >= 17.0f && point->x <= 27.5f && point->z >= 3.25f && point->z <= 8.25f &&
@@ -687,8 +696,15 @@ static BOOL bot_walkable_segment(const void *world, const void *ignore,
     float dz = (to->z - from->z) / distance;
     float length = hypotf(distance, rise);
     BotVector direction = {dx * distance / length, rise / length, dz * distance / length, 0.0f};
-    for (float side = -0.34f; side <= 0.35f; side += 0.68f) {
-        BotVector ray = {from->x + dz * side, from->y + 0.7f, from->z - dx * side, 1.0f};
+    float clearance = 0.34f;
+    /* At the upper bend on Prisoners II, the angled wall clears the usual
+     * probes but catches the side of the actor on the diagonal shortcut. */
+    if (bot_ctf_match && !strcmp(bot_match_map, "M_CTF1") &&
+        fabsf(from->y - 0.35f) <= 0.35f && fabsf(to->y - 0.35f) <= 0.35f &&
+        bot_crosses_rectangle(from, to, 56.10f, 57.50f, 52.10f, 53.20f)) clearance = 0.60f;
+    for (int side = -1; side <= 1; side += 2) {
+        float offset = clearance * side;
+        BotVector ray = {from->x + dz * offset, from->y + 0.7f, from->z - dx * offset, 1.0f};
         if (bot_trace_native(&direction, world, 7, &ray, length, ignore, NULL)) return FALSE;
     }
     const BotVector down = {0.0f, -1.0f, 0.0f, 0.0f};
