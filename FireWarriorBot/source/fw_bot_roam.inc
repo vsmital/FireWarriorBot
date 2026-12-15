@@ -570,7 +570,7 @@ static void bot_plan_roam(Bot *bot, unsigned slot, const void *world, unsigned c
         bot->detour_started = bot->progress_checked = 0;
         bot->has_goal = bot->following_trail = FALSE;
     }
-    if (bot_on_oppression_ledge(position)) {
+    if (bot_on_oppression_ledge(position) || bot_on_intervention_ledge(position)) {
         if (bot->has_goal && roam->retry_at && (LONG)(now - roam->retry_at) < 0) return;
         if (bot_nav_rejoin(bot, slot, world, ignore, position, now)) return;
     }
